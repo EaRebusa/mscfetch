@@ -1,6 +1,6 @@
 {
   "name": "mscfetch",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Interactive terminal music search and batch MP3 downloader",
   "main": "./bin/index.js",
   "bin": {
