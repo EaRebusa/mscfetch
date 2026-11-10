@@ -1,12 +1,15 @@
 import { checkFFmpeg } from '../utils/envCheck.js';
 import { getDownloadDir } from '../config/paths.js';
-import { searchTracks } from '../services/searchService.js';
+import { searchTracks, fetchTracksFromUrls, isDirectUrl } from '../services/searchService.js';
 import { downloadBatch } from '../services/downloadService.js';
 import {
   displayBanner,
   promptSearchQuery,
   promptTrackSelection,
   promptQueueAction,
+  promptUrlInput,
+  promptDownloadFormat,
+  promptQualitySelection,
   displayQueueSummary,
   promptContinue,
   createSpinner,
@@ -39,7 +42,8 @@ export async function runController() {
           }
         }
 
-        const spinner = createSpinner('Searching YouTube...').start();
+        const spinnerText = isDirectUrl(query) ? 'Fetching media from link(s)...' : 'Searching YouTube...';
+        const spinner = createSpinner(spinnerText).start();
         let tracks;
         try {
           tracks = await searchTracks(query);
@@ -48,7 +52,7 @@ export async function runController() {
         }
 
         if (!tracks || tracks.length === 0) {
-          console.log(chalk.yellow('No tracks found for your query.'));
+          console.log(chalk.yellow('No tracks found for your query or URL.'));
           continue;
         }
 
@@ -80,7 +84,13 @@ export async function runController() {
         displayQueueSummary(queue);
         const action = await promptQueueAction(queue);
 
-        if (action === BACK_ACTION || action === 'exit') {
+        if (action === BACK_ACTION) {
+          currentScreen = 'search';
+          canGoBackFromSearch = queue.length > 0;
+          continue;
+        }
+
+        if (action === 'exit') {
           isRunning = false;
           break;
         }
@@ -88,32 +98,103 @@ export async function runController() {
         if (action === 'search') {
           currentScreen = 'search';
           canGoBackFromSearch = true;
+        } else if (action === 'import_url') {
+          const rawUrls = await promptUrlInput(true);
+          if (rawUrls === BACK_ACTION) {
+            continue;
+          }
+
+          const spinner = createSpinner('Fetching URL / playlist information...').start();
+          let tracks;
+          try {
+            tracks = await fetchTracksFromUrls(rawUrls);
+          } catch (err) {
+            spinner.fail(chalk.hex('#ef4444')(`Failed: ${err.message}`));
+            continue;
+          } finally {
+            spinner.stop();
+          }
+
+          if (!tracks || tracks.length === 0) {
+            console.log(chalk.yellow('No playable media found at the provided URL(s).'));
+            continue;
+          }
+
+          const selected = await promptTrackSelection(tracks);
+          if (selected === BACK_ACTION) {
+            console.log(chalk.gray('\nLink selection canceled.'));
+            continue;
+          }
+
+          if (selected.length > 0) {
+            const newTracks = selected.filter(
+              (item) => !queue.some((q) => q.id === item.id || q.url === item.url)
+            );
+            const duplicates = selected.length - newTracks.length;
+            queue.push(...newTracks);
+
+            const dupMsg = duplicates > 0 ? chalk.dim(` (${duplicates} duplicate(s) omitted)`) : '';
+            console.log(
+              chalk.hex('#10b981')(
+                `\n✔ Added ${chalk.bold(newTracks.length)} track(s) to queue.${dupMsg} Total queued: ${chalk.bold(queue.length)}`
+              )
+            );
+          }
         } else if (action === 'download') {
           if (queue.length === 0) {
             console.log(chalk.hex('#f59e0b')('Queue is empty. Search and select tracks first.'));
             continue;
           }
 
-          console.log(chalk.hex('#38bdf8')(`\n⬇️  Starting batch download of ${queue.length} track(s)...`));
-          const downloadSpinner = createSpinner('Initializing audio stream...').start();
+          const formatChoice = await promptDownloadFormat();
+          if (formatChoice === BACK_ACTION) {
+            continue;
+          }
+
+          const qualityChoice = await promptQualitySelection(formatChoice);
+          if (qualityChoice === BACK_ACTION) {
+            continue;
+          }
+
+          const formatUpper = formatChoice.toUpperCase();
+          const qualityLabel =
+            formatChoice === 'mp3'
+              ? (qualityChoice === '320k' ? 'Best / 320kbps' : `${qualityChoice}bps`)
+              : (qualityChoice === 'best' ? 'Best Available' : qualityChoice);
+          const formatStreamLabel = formatChoice === 'mp4' ? 'video stream' : 'audio stream';
+
+          console.log(
+            chalk.hex('#38bdf8')(
+              `\n⬇️  Starting batch ${formatUpper} (${qualityLabel}) download of ${queue.length} track(s)...`
+            )
+          );
+          const downloadSpinner = createSpinner(`Initializing ${formatStreamLabel}...`).start();
 
           let completedCount = 0;
           const total = queue.length;
-          await downloadBatch(queue, (update) => {
-            if (update.status === 'started') {
-              downloadSpinner.text = `[${update.index + 1}/${total}] Fetching: ${update.track.title}`;
-            } else if (update.status === 'completed') {
-              completedCount++;
-              if (update.result.success) {
-                downloadSpinner.succeed(chalk.hex('#10b981')(`[${update.index + 1}/${total}] Downloaded: ${update.track.title}`));
-              } else {
-                downloadSpinner.fail(chalk.hex('#ef4444')(`[${update.index + 1}/${total}] Failed: ${update.track.title} (${update.result.error})`));
+          await downloadBatch(
+            queue,
+            (update) => {
+              if (update.status === 'started') {
+                downloadSpinner.text = `[${update.index + 1}/${total}] Fetching [${formatUpper} ${qualityLabel}]: ${update.track.title}`;
+              } else if (update.status === 'completed') {
+                completedCount++;
+                if (update.result.success) {
+                  downloadSpinner.succeed(
+                    chalk.hex('#10b981')(`[${update.index + 1}/${total}] Downloaded (${formatUpper} ${qualityLabel}): ${update.track.title}`)
+                  );
+                } else {
+                  downloadSpinner.fail(
+                    chalk.hex('#ef4444')(`[${update.index + 1}/${total}] Failed: ${update.track.title} (${update.result.error})`)
+                  );
+                }
+                if (completedCount < total) {
+                  downloadSpinner.start('Processing next track...');
+                }
               }
-              if (completedCount < total) {
-                downloadSpinner.start('Processing next track...');
-              }
-            }
-          });
+            },
+            { format: formatChoice, quality: qualityChoice }
+          );
 
           downloadSpinner.stop();
           console.log(chalk.hex('#10b981')(`\n✔ Completed! All files saved to: ${chalk.bold(getDownloadDir())}`));
@@ -151,6 +232,4 @@ export async function runController() {
       }
     }
   }
-
-  console.log(chalk.hex('#38bdf8')('\nThanks for using MSCFETCH!\n'));
 }

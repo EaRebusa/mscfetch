@@ -9,3 +9,5 @@ scratch/
 dist/
 *.tgz
 GEMINI.md
+*SPEC*.md
+

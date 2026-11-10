@@ -70,6 +70,88 @@ export async function promptTrackSelection(tracks) {
   });
 }
 
+export async function promptUrlInput(canGoBack = false) {
+  const escHint = canGoBack ? chalk.dim('(Esc to go back)') : chalk.dim('(Esc to exit)');
+  return await customInput({
+    message: chalk.hex('#38bdf8').bold('🔗 Paste link(s) or playlist') + ` ${escHint}:`,
+    validate: (value) => value.trim().length > 0 || 'Please enter at least one URL',
+  });
+}
+
+export async function promptDownloadFormat() {
+  const choices = [
+    {
+      name: `${chalk.hex('#10b981')('🎵 MP3 Audio (Best Available)')} ${chalk.dim('• default high fidelity')}`,
+      value: 'mp3',
+    },
+    {
+      name: `${chalk.hex('#38bdf8')('🎬 MP4 Video (Best Available)')} ${chalk.dim('• default highest resolution')}`,
+      value: 'mp4',
+    },
+  ];
+
+  return await customSelect({
+    message: chalk.hex('#38bdf8').bold('📦 Select Download Format') + chalk.dim(' (Esc to cancel):'),
+    choices,
+  });
+}
+
+export async function promptQualitySelection(format) {
+  if (format === 'mp3') {
+    const choices = [
+      {
+        name: `${chalk.hex('#10b981')('🌟 Best Available (~320 kbps)')} ${chalk.dim('• highest fidelity VBR 0 (Default)')}`,
+        value: '320k',
+      },
+      {
+        name: `${chalk.white('🎵 256 kbps')} ${chalk.dim('• high quality VBR 2')}`,
+        value: '256k',
+      },
+      {
+        name: `${chalk.white('🎵 192 kbps')} ${chalk.dim('• standard audio quality VBR 4')}`,
+        value: '192k',
+      },
+      {
+        name: `${chalk.dim('🎵 128 kbps')} ${chalk.dim('• compact / small file size')}`,
+        value: '128k',
+      },
+    ];
+
+    return await customSelect({
+      message: chalk.hex('#38bdf8').bold('🔊 Select Audio Quality') + chalk.dim(' (Esc to go back):'),
+      choices,
+    });
+  } else {
+    const choices = [
+      {
+        name: `${chalk.hex('#10b981')('🌟 Best Available')} ${chalk.dim('• source maximum (4K / 1080p - Default)')}`,
+        value: 'best',
+      },
+      {
+        name: `${chalk.white('🎬 1080p')} ${chalk.dim('• Full HD')}`,
+        value: '1080p',
+      },
+      {
+        name: `${chalk.white('🎬 720p')} ${chalk.dim('• HD')}`,
+        value: '720p',
+      },
+      {
+        name: `${chalk.white('🎬 480p')} ${chalk.dim('• Standard Definition')}`,
+        value: '480p',
+      },
+      {
+        name: `${chalk.dim('🎬 360p')} ${chalk.dim('• Data Saver / Low Bandwidth')}`,
+        value: '360p',
+      },
+    ];
+
+    return await customSelect({
+      message: chalk.hex('#38bdf8').bold('🎥 Select Video Quality') + chalk.dim(' (Esc to go back):'),
+      choices,
+    });
+  }
+}
+
 export async function promptQueueAction(queue) {
   const countBadge =
     queue.length > 0
@@ -81,7 +163,11 @@ export async function promptQueueAction(queue) {
       value: 'search',
     },
     {
-      name: `${chalk.green('⬇️  Download queue')} ${countBadge} ${chalk.dim('• convert to 320kbps MP3')}`,
+      name: `${chalk.hex('#a78bfa')('🔗 Paste link(s) / playlist')} ${chalk.dim('• direct URL batch import')}`,
+      value: 'import_url',
+    },
+    {
+      name: `${chalk.green('⬇️  Download queue')} ${countBadge} ${chalk.dim('• batch download as MP3/MP4')}`,
       value: 'download',
       disabled: queue.length === 0 ? chalk.dim('(queue is empty)') : false,
     },
@@ -100,7 +186,7 @@ export async function promptQueueAction(queue) {
   });
 
   return await customSelect({
-    message: chalk.hex('#38bdf8').bold('⚡ Action Menu') + chalk.dim(' (Esc to exit):'),
+    message: chalk.hex('#38bdf8').bold('⚡ Action Menu') + chalk.dim(' (Esc to search):'),
     choices,
   });
 }
