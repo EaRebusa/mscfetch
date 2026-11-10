@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org/)
 
-An interactive terminal CLI that searches YouTube for audio tracks, accumulates songs into a batch queue across multiple searches, extracts high-quality audio as MP3 (VBR 0, ~320kbps), and embeds ID3 metadata automatically.
+An interactive terminal CLI that searches YouTube, imports direct URLs or playlists, accumulates media into a batch queue, and downloads as high-fidelity MP3 audio or MP4 video with custom quality tiers.
 
 ---
 
@@ -28,11 +28,11 @@ mscfetch
 ## 📋 Prerequisites
 
 1. **[Node.js](https://nodejs.org/)** (v18 or higher)
-2. **[FFmpeg](https://ffmpeg.org/download.html)** in your system PATH (required for audio conversion and metadata embedding)
+2. **[FFmpeg](https://ffmpeg.org/download.html)** in your system PATH (required for audio conversion, video merging, and metadata embedding)
 
 ### Installing FFmpeg
 
-If FFmpeg is not already installed, `mscfetch` will automatically detect your OS and offer to install it for you (with an explicit option to decline). You can also install it manually:
+If FFmpeg is not detected, `mscfetch` will automatically offer to install it for you on supported platforms. You can also install it manually:
 
 - **Windows**:
   ```powershell
@@ -54,11 +54,17 @@ If FFmpeg is not already installed, `mscfetch` will automatically detect your OS
 
 ## 🚀 Features
 
-- **🔍 Metadata-Only Search**: Rapidly searches YouTube using `yt-dlp` without preloading or buffering audio stream data.
-- **📋 Multi-Search Queue**: Search for track 1 (e.g. *When September Ends*), add it to your queue, search for track 2 (e.g. *All I Want*), and download everything together.
-- **🎧 High Quality Audio (VBR 0)**: Converts best audio streams to MP3 using VBR 0 (~320kbps) via FFmpeg.
-- **🏷️ Metadata Tags Embedded**: Embeds artist, track title, and media tags directly into the generated MP3 files.
-- **⚡ 2-Worker Concurrency Pool**: Processes downloads in parallel using an internal concurrency queue limited to 2 workers to prevent throttling.
+- **🔍 Robust Keyword Search**: Strips unwanted quotes, cleans HTML entities, safely parses multiline responses, and filters unplayable upcoming/live streams.
+- **🔗 Direct Link & Playlist Batching**: Paste single or multiple URLs (space, comma, or newline separated) or full YouTube playlists directly into the CLI.
+- **⚡ Smart Search Bar**: Pasting a direct URL into the regular search prompt automatically routes to direct media fetching rather than querying for the URL string.
+- **📦 Dual Format Support (MP3 & MP4)**:
+  - **🎵 MP3 Audio**: Extract audio with embedded ID3 metadata.
+  - **🎬 MP4 Video**: Download full video streams merged with high-quality audio.
+- **🎛️ Quality Preset Tiers**:
+  - **Audio (MP3)**: `Best Available (~320kbps VBR 0)` *(Default)*, `256 kbps`, `192 kbps`, `128 kbps`.
+  - **Video (MP4)**: `Best Available (Source Max / 4K / 1080p)` *(Default)*, `1080p (FHD)`, `720p (HD)`, `480p (SD)`, `360p (Data Saver)`.
+- **📋 Multi-Search Batch Queue**: Search tracks, paste links, and assemble a batch before downloading everything in one run.
+- **⚡ 2-Worker Concurrency Pool**: Parallelizes downloads with rate-limit protection.
 - **🛡️ Windows/Unix Filename Sanitizer**: Automatically cleans illegal characters (`<>:"/\|?*`) and protects against path traversal.
 - **📂 Cross-Platform Downloads**: Automatically resolves and saves output directly to `~/Downloads/MusicDownloads`.
 
@@ -69,42 +75,42 @@ If FFmpeg is not already installed, `mscfetch` will automatically detect your OS
 ```
 🎵 Music Fetcher CLI 🎵
 
-? Enter search query (artist or song): Green Day Wake Me Up When September Ends
+? 🔍 Search YouTube (Esc to exit): Green Day Wake Me Up When September Ends
 ✔ Found tracks
 
-? Select tracks to add to queue ('d' to toggle, Enter to confirm, Esc to go back):
-  [ ] Green Day - Wake Me Up When September Ends (Green Day - 4:45)
-  [x] Green Day - Wake Me Up When September Ends [Official Video] (4:45)
+? 🎵 Select Tracks (mark with Space or d):
+  [ ] 1.  Green Day - Wake Me Up When September Ends          Green Day               4:45
+  [x] 2.  Green Day - Wake Me Up When September Ends (Video)   Green Day               4:45
 
-✔ Added 1 track(s) to queue. Total in queue: 1
+✔ Added 1 track(s) to queue. Total queued: 1
 
-? Queue Menu - choose action:
-❯ ➕ Add more songs to queue (search again)
-  ⬇️ Download queue (1 track)
-  🗑️ Clear queue
+? ⚡ Action Menu (Esc to search):
+❯ 🔍 Search & add more songs
+  🔗 Paste link(s) / playlist
+  ⬇️  Download queue [1 track]
+  🗑️  Clear queue
   ❌ Exit
 
-? Enter search query (artist or song): Paramore All I Want
-...
-✔ Added 1 track(s) to queue. Total in queue: 2
+? 📦 Select Download Format:
+❯ 🎵 MP3 Audio (Best Available) • default high fidelity
+  🎬 MP4 Video (Best Available) • default highest resolution
 
-? Queue Menu - choose action:
-  ➕ Add more songs to queue (search again)
-❯ ⬇️ Download queue (2 tracks)
-  🗑️ Clear queue
-  ❌ Exit
+? 🔊 Select Audio Quality:
+❯ 🌟 Best Available (~320 kbps) • highest fidelity VBR 0 (Default)
+  🎵 256 kbps • high quality VBR 2
+  🎵 192 kbps • standard audio quality VBR 4
+  🎵 128 kbps • compact / small file size
 
-Starting batch download of 2 track(s)...
-✔ Downloaded: Green Day - Wake Me Up When September Ends [Official Video]
-✔ Downloaded: Paramore - All I Want
-✔ All downloads saved to: C:\Users\...\Downloads\MusicDownloads
+⬇️  Starting batch MP3 (Best / 320kbps) download of 1 track(s)...
+✔ [1/1] Downloaded (MP3 Best / 320kbps): Green Day - Wake Me Up When September Ends (Video)
+✔ Completed! All files saved to: C:\Users\...\Downloads\MusicDownloads
 ```
 
 ---
 
 ## 🏗️ Architecture
 
-Built using native ES Modules (`"type": "module"`) following a strict Model-View-Controller (MVC) pattern:
+Built using native ES Modules (`"type": "module"`) following a clean Model-View-Controller (MVC) pattern:
 
 ```
 ├── bin/
@@ -117,12 +123,13 @@ Built using native ES Modules (`"type": "module"`) following a strict Model-View
 │   ├── models/
 │   │   └── track.js          # Track data structure & duration formatting
 │   ├── services/
-│   │   ├── searchService.js  # yt-dlp metadata query
-│   │   └── downloadService.js# yt-dlp audio extraction & concurrency queue
+│   │   ├── searchService.js  # yt-dlp metadata query & URL playlist resolution
+│   │   └── downloadService.js# yt-dlp MP3/MP4 extraction & quality concurrency queue
 │   ├── utils/
 │   │   └── envCheck.js       # FFmpeg presence verification & auto-installer
 │   └── views/
-│       └── terminalView.js   # Terminal prompts, spinners, & menus
+│       ├── customPrompts.js  # Non-destructive Esc navigation & selection controls
+│       └── terminalView.js   # Formatted tables, quality prompts, spinners, & menus
 ├── package.json
 └── README.md
 ```
