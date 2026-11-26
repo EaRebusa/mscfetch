@@ -27,7 +27,7 @@ export async function downloadTrack(track, options = {}) {
   const format = options.format === 'mp4' ? 'mp4' : 'mp3';
   const quality = options.quality || (format === 'mp4' ? 'best' : '320k');
   const isVideo = format === 'mp4';
-  const downloadDir = getDownloadDir();
+  const downloadDir = getDownloadDir(options.outputDir);
   const sanitizedTitle = sanitizeFilename(track.title);
   const safeTemplateName = sanitizedTitle.replace(/%/g, '%%');
   const outputTemplate = path.join(downloadDir, `${safeTemplateName}.%(ext)s`);
@@ -59,6 +59,7 @@ export async function downloadTrack(track, options = {}) {
           output: outputTemplate,
           embedMetadata: true,
           noWarnings: true,
+          noOverwrites: !options.overwrite,
           jsRuntimes: 'node',
         }
       : {
@@ -68,6 +69,7 @@ export async function downloadTrack(track, options = {}) {
           output: outputTemplate,
           embedMetadata: true,
           noWarnings: true,
+          noOverwrites: !options.overwrite,
           format: 'bestaudio/best',
           jsRuntimes: 'node',
         };

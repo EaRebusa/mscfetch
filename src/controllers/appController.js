@@ -17,6 +17,134 @@ import {
 } from '../views/terminalView.js';
 import chalk from 'chalk';
 
+const VALID_FORMATS = new Set(['mp3', 'mp4']);
+const VALID_QUALITIES = {
+  mp3: new Set(['320k', '256k', '192k', '128k']),
+  mp4: new Set(['best', '1080p', '720p', '480p', '360p']),
+};
+
+/**
+ * Runs a single non-interactive search/URL fetch and download batch.
+ * Returns an exit code (0 on full success, 1 on validation/search/download failure).
+ */
+export async function runHeadless(options = {}) {
+  const {
+    query,
+    outputDir,
+    format = 'mp3',
+    quality,
+    limit,
+    overwrite = false,
+    json = false,
+  } = options;
+
+  const resolvedFormat = format.toLowerCase();
+  const resolvedQuality = (quality || (resolvedFormat === 'mp4' ? 'best' : '320k')).toLowerCase();
+
+  const emitFailure = (message, extra = {}) => {
+    if (json) {
+      console.log(JSON.stringify({ success: false, error: message, ...extra }));
+    } else {
+      console.error(`Error: ${message}`);
+    }
+    return 1;
+  };
+
+  if (!query || typeof query !== 'string' || query.trim().length === 0) {
+    return emitFailure('Missing search query or URL. Pass a query/URL or run without flags for interactive mode.');
+  }
+
+  if (!VALID_FORMATS.has(resolvedFormat)) {
+    return emitFailure(`Invalid format "${format}". Expected "mp3" or "mp4".`);
+  }
+
+  if (!VALID_QUALITIES[resolvedFormat].has(resolvedQuality)) {
+    const allowed = Array.from(VALID_QUALITIES[resolvedFormat]).join(', ');
+    return emitFailure(`Invalid quality "${resolvedQuality}" for ${resolvedFormat}. Allowed: ${allowed}.`);
+  }
+
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+    return emitFailure(`Invalid limit "${limit}". Expected a positive integer.`);
+  }
+
+  try {
+    await checkFFmpeg({ nonInteractive: true });
+  } catch (err) {
+    return emitFailure(err.message);
+  }
+
+  const targetDir = getDownloadDir(outputDir);
+  const trimmedQuery = query.trim();
+  const direct = isDirectUrl(trimmedQuery);
+
+  let tracks;
+  try {
+    const searchMax = direct ? 25 : Math.max(limit ?? 1, 5);
+    tracks = await searchTracks(trimmedQuery, searchMax);
+  } catch (err) {
+    return emitFailure(err.message);
+  }
+
+  if (!tracks || tracks.length === 0) {
+    return emitFailure('No tracks found for the provided query or URL.');
+  }
+
+  const effectiveLimit = limit ?? (direct ? tracks.length : 1);
+  const selectedTracks = tracks.slice(0, effectiveLimit);
+
+  if (!json) {
+    console.log(
+      `Downloading ${selectedTracks.length} track(s) as ${resolvedFormat.toUpperCase()} (${resolvedQuality}) to ${targetDir}...`
+    );
+  }
+
+  const results = await downloadBatch(
+    selectedTracks,
+    (update) => {
+      if (json) return;
+      if (update.status === 'completed') {
+        if (update.result.success) {
+          console.log(`[${update.index + 1}/${selectedTracks.length}] Downloaded: ${update.result.path}`);
+        } else {
+          console.error(
+            `[${update.index + 1}/${selectedTracks.length}] Failed: ${update.track.title} (${update.result.error})`
+          );
+        }
+      }
+    },
+    {
+      format: resolvedFormat,
+      quality: resolvedQuality,
+      outputDir: targetDir,
+      overwrite,
+    }
+  );
+
+  const succeeded = results.filter((r) => r?.success).length;
+  const failed = results.length - succeeded;
+  const allSucceeded = failed === 0 && succeeded > 0;
+
+  if (json) {
+    console.log(
+      JSON.stringify({
+        success: allSucceeded,
+        query: trimmedQuery,
+        outputDir: targetDir,
+        format: resolvedFormat,
+        quality: resolvedQuality,
+        total: results.length,
+        succeeded,
+        failed,
+        results,
+      })
+    );
+  } else {
+    console.log(`Done: ${succeeded}/${results.length} succeeded. Output: ${targetDir}`);
+  }
+
+  return allSucceeded ? 0 : 1;
+}
+
 export async function runController() {
   await checkFFmpeg();
   getDownloadDir();

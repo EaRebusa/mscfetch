@@ -23,6 +23,16 @@ npm install -g mscfetch
 mscfetch
 ```
 
+### Non-Interactive (Headless) Mode
+
+Pass a search query or URL directly to skip the interactive TUI:
+
+```bash
+mscfetch "never gonna give you up" -o "./music" -f mp3 -Q 320k --json
+```
+
+Flags: `-q/--query`, `-o/--output <dir>`, `-f/--format <mp3|mp4>`, `-Q/--quality <tier>`, `-n/--limit <count>`, `--overwrite`, `--json`, `-y/--yes`, `-h/--help`, `-v/--version`.
+
 ---
 
 ## 📋 Prerequisites

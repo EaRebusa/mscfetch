@@ -23,9 +23,17 @@ export function getInstallCommand() {
   }
 }
 
-export async function checkFFmpeg() {
+export async function checkFFmpeg(options = {}) {
+  const { nonInteractive = false } = options;
+
   if (isFFmpegInstalled()) {
     return true;
+  }
+
+  if (nonInteractive || !process.stdin.isTTY) {
+    throw new Error(
+      `FFmpeg is required but was not found in system PATH. Install it with: ${getInstallCommand()}`
+    );
   }
 
   console.log(
