@@ -34,6 +34,7 @@ export async function runHeadless(options = {}) {
     format = 'mp3',
     quality,
     limit,
+    searchOnly = false,
     overwrite = false,
     json = false,
   } = options;
@@ -67,19 +68,21 @@ export async function runHeadless(options = {}) {
     return emitFailure(`Invalid limit "${limit}". Expected a positive integer.`);
   }
 
-  try {
-    await checkFFmpeg({ nonInteractive: true });
-  } catch (err) {
-    return emitFailure(err.message);
+  if (!searchOnly) {
+    try {
+      await checkFFmpeg({ nonInteractive: true });
+    } catch (err) {
+      return emitFailure(err.message);
+    }
   }
 
-  const targetDir = getDownloadDir(outputDir);
   const trimmedQuery = query.trim();
   const direct = isDirectUrl(trimmedQuery);
 
   let tracks;
   try {
-    const searchMax = direct ? 25 : Math.max(limit ?? 1, 5);
+    const defaultLimit = searchOnly ? 5 : 1;
+    const searchMax = direct ? 25 : Math.max(limit ?? defaultLimit, 5);
     tracks = await searchTracks(trimmedQuery, searchMax);
   } catch (err) {
     return emitFailure(err.message);
@@ -89,8 +92,38 @@ export async function runHeadless(options = {}) {
     return emitFailure('No tracks found for the provided query or URL.');
   }
 
-  const effectiveLimit = limit ?? (direct ? tracks.length : 1);
+  const effectiveLimit = limit ?? (direct ? tracks.length : (searchOnly ? 5 : 1));
   const selectedTracks = tracks.slice(0, effectiveLimit);
+
+  if (searchOnly) {
+    const formatted = selectedTracks.map((t, idx) => ({
+      index: idx + 1,
+      id: t.id,
+      title: t.title,
+      channel: t.channel,
+      duration: t.duration,
+      durationFormatted: t.getFormattedDuration(),
+      url: t.url,
+    }));
+
+    if (json) {
+      console.log(
+        JSON.stringify({
+          success: true,
+          query: trimmedQuery,
+          total: formatted.length,
+          results: formatted,
+        })
+      );
+    } else {
+      formatted.forEach((item) => {
+        console.log(`${item.index}. ${item.title} | ${item.channel} | ${item.durationFormatted} | ${item.url}`);
+      });
+    }
+    return 0;
+  }
+
+  const targetDir = getDownloadDir(outputDir);
 
   if (!json) {
     console.log(

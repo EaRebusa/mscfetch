@@ -31,7 +31,7 @@ Pass a search query or URL directly to skip the interactive TUI:
 mscfetch "never gonna give you up" -o "./music" -f mp3 -Q 320k --json
 ```
 
-Flags: `-q/--query`, `-o/--output <dir>`, `-f/--format <mp3|mp4>`, `-Q/--quality <tier>`, `-n/--limit <count>`, `--overwrite`, `--json`, `-y/--yes`, `-h/--help`, `-v/--version`.
+Flags: `-q/--query`, `-o/--output <dir>`, `-f/--format <mp3|mp4>`, `-Q/--quality <tier>`, `-n/--limit <count>`, `--search-only`, `--overwrite`, `--json`, `-y/--yes`, `-h/--help`, `-v/--version`.
 
 ---
 

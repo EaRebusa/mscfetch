@@ -16,7 +16,8 @@ Options:
   -f, --format <fmt>      Output format: mp3 | mp4 (default: mp3)
   -Q, --quality <tier>    Audio: 320k, 256k, 192k, 128k (default: 320k)
                           Video: best, 1080p, 720p, 480p, 360p (default: best)
-  -n, --limit <count>     Max tracks to download (default: 1 for search, all for URLs)
+  -n, --limit <count>     Max tracks to download/return (default: 1 download, 5 search-only, all URLs)
+      --search-only       Return search results without downloading
       --overwrite         Overwrite existing files (default: skip existing)
       --json              Output machine-readable JSON to stdout
   -y, --yes               Force non-interactive mode
@@ -39,6 +40,7 @@ async function main() {
       format: { type: 'string', short: 'f' },
       quality: { type: 'string', short: 'Q' },
       limit: { type: 'string', short: 'n' },
+      'search-only': { type: 'boolean', default: false },
       overwrite: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       yes: { type: 'boolean', short: 'y', default: false },
@@ -59,7 +61,7 @@ async function main() {
 
   const positionalQuery = positionals.join(' ').trim();
   const query = values.query ?? (positionalQuery || undefined);
-  const isHeadless = Boolean(query || values.yes || values.json);
+  const isHeadless = Boolean(query || values.yes || values.json || values['search-only']);
 
   if (isHeadless) {
     let parsedLimit;
@@ -81,6 +83,7 @@ async function main() {
       format: values.format,
       quality: values.quality,
       limit: parsedLimit,
+      searchOnly: values['search-only'],
       overwrite: values.overwrite,
       json: values.json,
     });
