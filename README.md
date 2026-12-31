@@ -31,7 +31,19 @@ Pass a search query or URL directly to skip the interactive TUI:
 mscfetch "never gonna give you up" -o "./music" -f mp3 -Q 320k --json
 ```
 
-Flags: `-q/--query`, `-o/--output <dir>`, `-f/--format <mp3|mp4>`, `-Q/--quality <tier>`, `-n/--limit <count>`, `--search-only`, `--overwrite`, `--json`, `-y/--yes`, `-h/--help`, `-v/--version`.
+Download directly as Xvid AVI (360p default, auto-numbered `1-title.avi`):
+
+```bash
+mscfetch "never gonna give you up" -f avi -Q 360p --numbered -o "./car-usb"
+```
+
+Batch-convert an existing folder of `.mp4` files into sequentially numbered Xvid `.avi` files:
+
+```bash
+mscfetch --convert "./mp4-folder" -o "./xvid-folder"
+```
+
+Flags: `-q/--query`, `-o/--output <dir>`, `-f/--format <mp3|mp4|avi>`, `-Q/--quality <tier>`, `-n/--limit <count>`, `-c/--convert <dir>`, `--numbered`, `--no-numbered`, `--search-only`, `--overwrite`, `--json`, `-y/--yes`, `-h/--help`, `-v/--version`.
 
 ---
 

@@ -9,16 +9,24 @@ export class Track {
   }
 
   getFormattedDuration() {
-    if (!this.duration || this.duration === 'N/A') return 'Unknown';
-    if (typeof this.duration === 'string') {
-      if (this.duration.includes(':')) return this.duration;
-      const parsed = Number(this.duration);
-      if (Number.isNaN(parsed)) return 'Unknown';
-      this.duration = parsed;
+    if (this.duration === null || this.duration === undefined || this.duration === '' || this.duration === 'N/A') {
+      return 'Unknown';
     }
-    const totalSeconds = Math.floor(this.duration);
-    const minutes = Math.floor(totalSeconds / 60);
+    let numericDuration = this.duration;
+    if (typeof numericDuration === 'string') {
+      if (numericDuration.includes(':')) return numericDuration;
+      numericDuration = Number(numericDuration);
+    }
+    if (typeof numericDuration !== 'number' || Number.isNaN(numericDuration) || numericDuration <= 0) {
+      return 'Unknown';
+    }
+    const totalSeconds = Math.floor(numericDuration);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
     const seconds = totalSeconds % 60;
+    if (hours > 0) {
+      return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+    }
     return `${minutes}:${seconds.toString().padStart(2, '0')}`;
   }
 }

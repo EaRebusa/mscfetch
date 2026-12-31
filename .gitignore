@@ -9,5 +9,7 @@ scratch/
 dist/
 *.tgz
 GEMINI.md
+AGENTS.md
+HANDOFF.md
 *SPEC*.md
 

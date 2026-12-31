@@ -1,28 +1,73 @@
 import ytDlp from 'yt-dlp-exec';
 import { Track } from '../models/track.js';
 
-const URL_REGEX = /^(https?:\/\/|(www\.)|([a-zA-Z0-9-]+\.(com|org|net|be|io|fm|tv|me))\b)/i;
+const PROTOCOL_URL_REGEX = /^https?:\/\/[^\s/$.?#].\S*$/i;
+const WWW_URL_REGEX = /^www\.[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(\/\S*)?$/i;
+const KNOWN_MEDIA_URL_REGEX =
+  /^(?:(?:m|music)\.)?(?:youtube\.com|youtu\.be|soundcloud\.com|bandcamp\.com|vimeo\.com|twitch\.tv|dailymotion\.com|bilibili\.com|nicovideo\.jp)\/\S+$/i;
+
+const UNAVAILABLE_TITLES = new Set([
+  '[Deleted video]',
+  '[Private video]',
+  '[Unavailable video]',
+]);
+
+function stripWrappingPunctuation(token) {
+  return token
+    .trim()
+    .replace(/^[<(["'`]+/, '')
+    .replace(/[>)\]"'.,;]+$/, '');
+}
+
+function isSingleUrl(token) {
+  const cleaned = stripWrappingPunctuation(token);
+  if (!cleaned || /\s/.test(cleaned)) return false;
+  return (
+    PROTOCOL_URL_REGEX.test(cleaned) ||
+    WWW_URL_REGEX.test(cleaned) ||
+    KNOWN_MEDIA_URL_REGEX.test(cleaned)
+  );
+}
+
+function normalizeUrl(token) {
+  const cleaned = stripWrappingPunctuation(token);
+  if (/^https?:\/\//i.test(cleaned)) return cleaned;
+  return `https://${cleaned}`;
+}
 
 export function isDirectUrl(text) {
   if (!text || typeof text !== 'string') return false;
-  const trimmed = text.trim();
-  return URL_REGEX.test(trimmed) || trimmed.includes('youtube.com/') || trimmed.includes('youtu.be/');
+  const tokens = text.trim().split(/[\s,]+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  return tokens.every((token) => isSingleUrl(token));
 }
 
 export function extractUrls(input) {
   if (!input || typeof input !== 'string') return [];
-  const tokens = input.trim().split(/[\s,]+/);
-  return tokens.filter((token) => isDirectUrl(token));
+  const tokens = input.trim().split(/[\s,]+/).filter(Boolean);
+  const seen = new Set();
+  const urls = [];
+  for (const token of tokens) {
+    if (!isSingleUrl(token)) continue;
+    const normalized = normalizeUrl(token);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      urls.push(normalized);
+    }
+  }
+  return urls;
 }
 
-function cleanHtmlEntities(str) {
+export function cleanHtmlEntities(str) {
   if (!str || typeof str !== 'string') return str;
   return str
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
 }
 
 function parseYtDlpOutput(stdout) {
@@ -36,7 +81,7 @@ function parseYtDlpOutput(stdout) {
     for (const line of lines) {
       try {
         const obj = JSON.parse(line);
-        if (obj && (obj.entries || obj.id || obj.url)) return obj;
+        if (obj && (obj.entries || obj.id || obj.url || obj.webpage_url)) return obj;
       } catch {
         // continue trying next line
       }
@@ -46,14 +91,23 @@ function parseYtDlpOutput(stdout) {
 }
 
 function mapEntryToTrack(item) {
-  if (!item || (!item.id && !item.url)) return null;
+  if (!item || (!item.id && !item.url && !item.webpage_url)) return null;
 
-  // Filter out pending/upcoming unplayable streams
-  if (item.live_status === 'is_upcoming') return null;
+  // Filter out pending/upcoming and active livestreams
+  if (item.live_status === 'is_upcoming' || item.live_status === 'is_live') return null;
 
-  const title = cleanHtmlEntities(item.title) || 'Unknown Title';
+  // Filter out private / deleted / unavailable playlist placeholders
+  if (item.availability === 'private') return null;
+  const rawTitle = typeof item.title === 'string' ? item.title.trim() : '';
+  if (UNAVAILABLE_TITLES.has(rawTitle)) return null;
+
+  const title = cleanHtmlEntities(rawTitle) || 'Unknown Title';
   const channel = cleanHtmlEntities(item.uploader || item.channel || item.artist || 'Unknown Artist');
-  const url = item.url || (item.id ? `https://www.youtube.com/watch?v=${item.id}` : null);
+  const url =
+    item.webpage_url ||
+    item.original_url ||
+    item.url ||
+    (item.id ? `https://www.youtube.com/watch?v=${item.id}` : null);
 
   return new Track({
     id: item.id || url,
@@ -65,26 +119,36 @@ function mapEntryToTrack(item) {
   });
 }
 
-export async function fetchTracksFromUrls(urls) {
-  const urlList = Array.isArray(urls) ? urls : extractUrls(urls);
+export async function fetchTracksFromUrls(urls, options = {}) {
+  const urlList = Array.isArray(urls)
+    ? urls.map((u) => (typeof u === 'string' ? normalizeUrl(u) : '')).filter(Boolean)
+    : extractUrls(urls);
   if (urlList.length === 0) {
     throw new Error('No valid URL provided');
   }
 
   const collectedTracks = [];
   const seenIds = new Set();
+  const failedUrls = [];
 
   for (const url of urlList) {
     try {
-      const rawOutput = await ytDlp.exec(url, {
+      const ytdlpOpts = {
         dumpSingleJson: true,
         flatPlaylist: true,
         noWarnings: true,
         jsRuntimes: 'node',
-      });
+      };
+      if (Number.isInteger(options.maxResults) && options.maxResults > 0) {
+        ytdlpOpts.playlistEnd = options.maxResults;
+      }
 
+      const rawOutput = await ytDlp.exec(url, ytdlpOpts);
       const parsed = parseYtDlpOutput(rawOutput.stdout);
-      if (!parsed) continue;
+      if (!parsed) {
+        failedUrls.push({ url, error: 'Unable to parse metadata response' });
+        continue;
+      }
 
       if (parsed.entries && Array.isArray(parsed.entries)) {
         for (const entry of parsed.entries) {
@@ -102,14 +166,24 @@ export async function fetchTracksFromUrls(urls) {
         }
       }
     } catch (err) {
-      throw new Error(`Failed to fetch media from URL "${url}": ${err.message}`);
+      failedUrls.push({ url, error: err.message });
     }
   }
+
+  if (collectedTracks.length === 0 && failedUrls.length > 0) {
+    const summary = failedUrls.map((f) => `"${f.url}": ${f.error}`).join('; ');
+    throw new Error(`Failed to fetch media from URL(s): ${summary}`);
+  }
+
+  Object.defineProperty(collectedTracks, 'failedUrls', {
+    value: failedUrls,
+    enumerable: false,
+  });
 
   return collectedTracks;
 }
 
-export async function searchTracks(query, maxResults = 25) {
+export async function searchTracks(query, maxResults = 50) {
   if (!query || typeof query !== 'string' || query.trim().length === 0) {
     throw new Error('Valid search query required');
   }
@@ -118,7 +192,7 @@ export async function searchTracks(query, maxResults = 25) {
 
   // If query is one or multiple direct URLs, fetch directly
   if (isDirectUrl(sanitizedQuery)) {
-    return await fetchTracksFromUrls(sanitizedQuery);
+    return await fetchTracksFromUrls(sanitizedQuery, { maxResults });
   }
 
   try {

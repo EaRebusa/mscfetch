@@ -23,6 +23,14 @@ import figures from '@inquirer/figures';
 
 export const BACK_ACTION = Symbol('BACK');
 
+export function stripAnsiAndSymbols(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .replace(/^[^a-zA-Z0-9]+/, '')
+    .trim();
+}
+
 export function isEscapeKey(key) {
   return (
     key.name === 'escape' ||
@@ -101,6 +109,7 @@ function normalizeCheckboxChoices(choices) {
       name,
       short: choice.short ?? name,
       checkedName: choice.checkedName ?? name,
+      searchText: choice.searchText ?? stripAnsiAndSymbols(name),
       disabled: choice.disabled ?? false,
       checked: choice.checked ?? false,
     };
@@ -112,30 +121,127 @@ function normalizeCheckboxChoices(choices) {
 }
 
 export const customCheckbox = createPrompt((config, done) => {
-  const { pageSize = 7, loop = true, required, validate = () => true } = config;
+  const {
+    pageSize = 7,
+    loop = true,
+    required,
+    requiredError = 'At least one choice must be selected (press Space/d to toggle, or Esc to go back)',
+    validate = () => true,
+  } = config;
   const shortcuts = { all: 'a', invert: 'i', ...config.shortcuts };
   const theme = makeTheme(checkboxTheme, config.theme);
   const { keybindings } = theme;
   const [status, setStatus] = useState('idle');
   const [showHelp, setShowHelp] = useState(false);
+  const [filterMode, setFilterMode] = useState(false);
+  const [filterText, setFilterText] = useState('');
   const prefix = usePrefix({ status, theme });
   const [items, setItems] = useState(normalizeCheckboxChoices(config.choices));
   const isCancelledRef = useRef(false);
 
+  const visibleEntries = useMemo(() => {
+    const query = filterText.trim().toLowerCase();
+    return items
+      .map((item, origIndex) => ({ item, origIndex }))
+      .filter(({ item }) => {
+        if (!query) return true;
+        if (Separator.isSeparator(item)) return false;
+        const haystack = (item.searchText || stripAnsiAndSymbols(item.name)).toLowerCase();
+        return haystack.includes(query);
+      });
+  }, [items, filterText]);
+
+  const visibleItems = useMemo(() => visibleEntries.map((e) => e.item), [visibleEntries]);
+
   const bounds = useMemo(() => {
-    const first = items.findIndex(isNavigable);
-    const last = items.findLastIndex(isNavigable);
-    if (first === -1) {
+    const first = visibleItems.findIndex(isNavigable);
+    const last = visibleItems.findLastIndex(isNavigable);
+    if (items.findIndex(isNavigable) === -1) {
       throw new ValidationError('[checkbox prompt] No selectable choices. All choices are disabled.');
     }
     return { first, last };
-  }, [items]);
+  }, [visibleItems, items]);
 
-  const [active, setActive] = useState(bounds.first);
+  const [active, setActive] = useState(Math.max(0, bounds.first));
   const [errorMsg, setError] = useState();
 
-  useKeypress(async (key) => {
+  const safeActive =
+    visibleItems.length === 0
+      ? 0
+      : Math.min(Math.max(active, bounds.first >= 0 ? bounds.first : 0), Math.max(0, bounds.last));
+
+  const moveBy = (delta) => {
+    if (visibleItems.length === 0 || bounds.first === -1) return;
+    if (errorMsg) setError(undefined);
+    if (Math.abs(delta) === 1) {
+      if (
+        loop ||
+        (delta < 0 && safeActive !== bounds.first) ||
+        (delta > 0 && safeActive !== bounds.last)
+      ) {
+        let next = safeActive;
+        do {
+          next = (next + delta + visibleItems.length) % visibleItems.length;
+        } while (!isNavigable(visibleItems[next]));
+        setActive(next);
+      }
+      return;
+    }
+    // Page jump (clamped to bounds)
+    let target = Math.max(bounds.first, Math.min(bounds.last, safeActive + delta));
+    const step = delta > 0 ? 1 : -1;
+    while (target >= bounds.first && target <= bounds.last && !isNavigable(visibleItems[target])) {
+      target += step;
+    }
+    if (target >= bounds.first && target <= bounds.last) {
+      setActive(target);
+    }
+  };
+
+  useKeypress(async (key, rl) => {
     if (status !== 'idle') return;
+
+    if (filterMode) {
+      if (isEscapeKey(key)) {
+        setFilterMode(false);
+        setFilterText('');
+        setActive(0);
+        rl.clearLine(0);
+        return;
+      }
+      if (isEnterKey(key)) {
+        setFilterMode(false);
+        rl.clearLine(0);
+        return;
+      }
+      if (isUpKey(key, keybindings)) {
+        moveBy(-1);
+        return;
+      }
+      if (isDownKey(key, keybindings)) {
+        moveBy(1);
+        return;
+      }
+      if (isBackspaceKey(key)) {
+        setFilterText((prev) => prev.slice(0, -1));
+        setActive(0);
+        rl.clearLine(0);
+        return;
+      }
+      if (key.sequence && key.sequence.length === 1 && !key.ctrl && !key.meta && key.sequence >= ' ') {
+        setFilterText((prev) => prev + key.sequence);
+        setActive(0);
+        rl.clearLine(0);
+      }
+      return;
+    }
+
+    if (key.sequence === '/') {
+      setFilterMode(true);
+      setError(undefined);
+      rl.clearLine(0);
+      return;
+    }
 
     if (key.name === '?' || key.sequence === '?') {
       setShowHelp((prev) => !prev);
@@ -143,6 +249,11 @@ export const customCheckbox = createPrompt((config, done) => {
     }
 
     if (isEscapeKey(key)) {
+      if (filterText) {
+        setFilterText('');
+        setActive(0);
+        return;
+      }
       isCancelledRef.current = true;
       setStatus('done');
       done(BACK_ACTION);
@@ -155,87 +266,91 @@ export const customCheckbox = createPrompt((config, done) => {
       const isValid = await validate([...selection]);
       setStatus('idle');
       if (required && !selection.length) {
-        setError('At least one choice must be selected');
+        setError(requiredError);
       } else if (isValid === true) {
         setStatus('done');
         done(selection.map((choice) => choice.value));
       } else {
         setError(isValid || 'You must select a valid value');
       }
-    } else if (isUpKey(key, keybindings) || isDownKey(key, keybindings)) {
-      if (errorMsg) setError(undefined);
-      if (
-        loop ||
-        (isUpKey(key, keybindings) && active !== bounds.first) ||
-        (isDownKey(key, keybindings) && active !== bounds.last)
-      ) {
-        const offset = isUpKey(key, keybindings) ? -1 : 1;
-        let next = active;
-        do {
-          next = (next + offset + items.length) % items.length;
-        } while (!isNavigable(items[next]));
-        setActive(next);
-      }
+    } else if (isUpKey(key, keybindings)) {
+      moveBy(-1);
+    } else if (isDownKey(key, keybindings)) {
+      moveBy(1);
+    } else if (key.name === 'pageup' || key.name === 'left') {
+      moveBy(-pageSize);
+    } else if (key.name === 'pagedown' || key.name === 'right') {
+      moveBy(pageSize);
+    } else if (key.name === 'home') {
+      if (bounds.first !== -1) setActive(bounds.first);
+    } else if (key.name === 'end') {
+      if (bounds.last !== -1) setActive(bounds.last);
     } else if (isToggleKey(key)) {
-      const activeItem = items[active];
+      const entry = visibleEntries[safeActive];
+      const activeItem = entry?.item;
       if (activeItem && !Separator.isSeparator(activeItem)) {
         if (activeItem.disabled) {
           setError(theme.i18n.disabledError);
         } else {
           setError(undefined);
-          setItems(items.map((choice, i) => (i === active ? toggle(choice) : choice)));
+          setItems(items.map((choice, i) => (i === entry.origIndex ? toggle(choice) : choice)));
         }
       }
     } else if (key.name === shortcuts.all) {
-      const selectAll = items.some((choice) => isSelectable(choice) && !choice.checked);
-      setItems(items.map(check(selectAll)));
+      const visibleOrigSet = new Set(visibleEntries.map((e) => e.origIndex));
+      const selectAll = visibleEntries.some(({ item }) => isSelectable(item) && !item.checked);
+      setItems(items.map((choice, i) => (visibleOrigSet.has(i) ? check(selectAll)(choice) : choice)));
     } else if (key.name === shortcuts.invert) {
-      setItems(items.map(toggle));
+      const visibleOrigSet = new Set(visibleEntries.map((e) => e.origIndex));
+      setItems(items.map((choice, i) => (visibleOrigSet.has(i) ? toggle(choice) : choice)));
     } else if (isNumberKey(key)) {
       const selectedIndex = Number(key.name) - 1;
       let selectableIndex = -1;
-      const position = items.findIndex((item) => {
+      const visiblePos = visibleEntries.findIndex(({ item }) => {
         if (Separator.isSeparator(item)) return false;
         selectableIndex++;
         return selectableIndex === selectedIndex;
       });
-      const selectedItem = items[position];
-      if (selectedItem && isSelectable(selectedItem)) {
-        setActive(position);
-        setItems(items.map((choice, i) => (i === position ? toggle(choice) : choice)));
+      const entry = visibleEntries[visiblePos];
+      if (entry && isSelectable(entry.item)) {
+        setActive(visiblePos);
+        setItems(items.map((choice, i) => (i === entry.origIndex ? toggle(choice) : choice)));
       }
     }
   });
 
   const message = theme.style.message(config.message, status);
   let description;
-  const page = usePagination({
-    items,
-    active,
-    renderItem({ item, isActive }) {
-      if (Separator.isSeparator(item)) {
-        return ` ${item.separator}`;
-      }
-      const cursor = isActive ? styleText('cyan', `${figures.pointer} `) : '  ';
-      if (item.disabled) {
-        const disabledLabel = typeof item.disabled === 'string' ? item.disabled : '(disabled)';
-        const checkbox = item.checked
-          ? theme.icon.disabledChecked
-          : theme.icon.disabledUnchecked;
-        return theme.style.disabled(`${cursor}${checkbox} ${item.name} ${disabledLabel}`);
-      }
-      if (isActive) {
-        description = item.description;
-      }
-      const checkbox = item.checked
-        ? styleText('green', `${figures.circleFilled} `)
-        : styleText('dim', `${figures.circle} `);
-      const name = item.checked ? item.checkedName : item.name;
-      return `${cursor}${checkbox}${name}`;
-    },
-    pageSize,
-    loop,
-  });
+  const page =
+    visibleItems.length > 0
+      ? usePagination({
+          items: visibleItems,
+          active: safeActive,
+          renderItem({ item, isActive }) {
+            if (Separator.isSeparator(item)) {
+              return ` ${item.separator}`;
+            }
+            const cursor = isActive ? styleText('cyan', `${figures.pointer} `) : '  ';
+            if (item.disabled) {
+              const disabledLabel = typeof item.disabled === 'string' ? item.disabled : '(disabled)';
+              const checkbox = item.checked
+                ? theme.icon.disabledChecked
+                : theme.icon.disabledUnchecked;
+              return theme.style.disabled(`${cursor}${checkbox} ${item.name} ${disabledLabel}`);
+            }
+            if (isActive) {
+              description = item.description;
+            }
+            const checkbox = item.checked
+              ? styleText('green', `${figures.circleFilled} `)
+              : styleText('dim', `${figures.circle} `);
+            const name = item.checked ? item.checkedName : item.name;
+            return `${cursor}${checkbox}${name}`;
+          },
+          pageSize,
+          loop,
+        })
+      : styleText('yellow', '  No tracks match your filter. Press Esc to clear.');
 
   if (status === 'done') {
     if (isCancelledRef.current) {
@@ -246,29 +361,51 @@ export const customCheckbox = createPrompt((config, done) => {
     return [prefix, message, answer].filter(Boolean).join(' ');
   }
 
+  const totalNavigable = items.filter(isNavigable).length;
   const selectedCount = items.filter(isChecked).length;
-  const keys = [
-    ['Space/d', 'toggle'],
-    ['a', 'all'],
-    ['⏎', 'queue'],
-    ['?', 'help'],
-    ['esc', 'back'],
-  ];
+  const totalPages = Math.max(1, Math.ceil(visibleItems.length / pageSize));
+  const currentPage = Math.min(totalPages, Math.floor(safeActive / pageSize) + 1);
+
+  const keys = filterMode
+    ? [
+        ['type', 'filter'],
+        ['⏎', 'apply'],
+        ['esc', 'clear'],
+      ]
+    : [
+        ['Space/d', 'toggle'],
+        ['←/→', 'page'],
+        ['/', 'filter'],
+        ['a', 'all'],
+        ['⏎', 'confirm'],
+        ['?', 'help'],
+        ['esc', filterText ? 'clear filter' : 'back'],
+      ];
   const helpLine = theme.style.keysHelpTip(keys);
-  const counterBadge = styleText('cyan', `[${selectedCount}/${items.length} selected]`);
+  const pageBadge = totalPages > 1 ? styleText('dim', ` Pg ${currentPage}/${totalPages}`) : '';
+  const counterBadge = styleText('cyan', `[${selectedCount}/${totalNavigable} selected]`) + pageBadge;
   const footerBar = `${helpLine}  ${counterBadge}`;
+
+  const filterBar =
+    filterMode || filterText
+      ? styleText('cyan', `  🔎 Filter: `) +
+        styleText('bold', filterText || '') +
+        (filterMode ? styleText('dim', '█ (Enter to apply, Esc to clear)') : styleText('dim', ` (${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'})`))
+      : '';
 
   const helpModal = showHelp
     ? '\n' +
       [
         styleText('cyan', '  ╭───────────────────── Cheatsheet ─────────────────────╮'),
         styleText('cyan', '  │ ') + styleText('bold', '[↑ / ↓]') + styleText('dim', '       Navigate tracks                         ') + styleText('cyan', '│'),
+        styleText('cyan', '  │ ') + styleText('bold', '[←/→ / PgUp]') + styleText('dim', '  Jump pages (Home/End for top/bottom)    ') + styleText('cyan', '│'),
+        styleText('cyan', '  │ ') + styleText('bold', '[/]') + styleText('dim', '           Live filter by title or channel         ') + styleText('cyan', '│'),
         styleText('cyan', '  │ ') + styleText('bold', '[Space / d]') + styleText('dim', '   Toggle track selection                  ') + styleText('cyan', '│'),
-        styleText('cyan', '  │ ') + styleText('bold', '[a]') + styleText('dim', '           Select all / clear all                  ') + styleText('cyan', '│'),
-        styleText('cyan', '  │ ') + styleText('bold', '[i]') + styleText('dim', '           Invert selection                        ') + styleText('cyan', '│'),
-        styleText('cyan', '  │ ') + styleText('bold', '[1-9]') + styleText('dim', '         Toggle 1st-9th track directly           ') + styleText('cyan', '│'),
-        styleText('cyan', '  │ ') + styleText('bold', '[Enter]') + styleText('dim', '       Confirm and add selected to queue       ') + styleText('cyan', '│'),
-        styleText('cyan', '  │ ') + styleText('bold', '[Esc]') + styleText('dim', '         Back / Cancel                           ') + styleText('cyan', '│'),
+        styleText('cyan', '  │ ') + styleText('bold', '[a]') + styleText('dim', '           Select all / clear all visible          ') + styleText('cyan', '│'),
+        styleText('cyan', '  │ ') + styleText('bold', '[i]') + styleText('dim', '           Invert visible selection                ') + styleText('cyan', '│'),
+        styleText('cyan', '  │ ') + styleText('bold', '[1-9]') + styleText('dim', '         Toggle 1st-9th visible track directly   ') + styleText('cyan', '│'),
+        styleText('cyan', '  │ ') + styleText('bold', '[Enter]') + styleText('dim', '       Confirm selection                       ') + styleText('cyan', '│'),
+        styleText('cyan', '  │ ') + styleText('bold', '[Esc]') + styleText('dim', '         Clear filter / Back / Cancel            ') + styleText('cyan', '│'),
         styleText('cyan', '  │ ') + styleText('bold', '[?]') + styleText('dim', '           Hide cheatsheet                         ') + styleText('cyan', '│'),
         styleText('cyan', '  ╰─────────────────────────────────────────────────────╯'),
       ].join('\n')
@@ -278,6 +415,7 @@ export const customCheckbox = createPrompt((config, done) => {
 
   const lines = [
     [prefix, message].filter(Boolean).join(' '),
+    filterBar,
     tableHeader,
     page,
     ' ',
@@ -357,7 +495,10 @@ export const customInput = createPrompt((config, done) => {
       setValue(defaultValue);
     } else {
       setDefaultValue('');
-      setValue(rl.line);
+      const cleanedLine = config.collapseNewlines
+        ? rl.line.replace(/[\r\n]+/g, ' ')
+        : rl.line;
+      setValue(cleanedLine);
       setError(undefined);
     }
   });
@@ -513,13 +654,15 @@ export const customSelect = createPrompt((config, done) => {
     } else if (isBackspaceKey(key)) {
       rl.clearLine(0);
     } else if (searchEnabled) {
-      const searchTerm = rl.line.toLowerCase();
-      const matchIndex = items.findIndex((item) => {
-        if (Separator.isSeparator(item) || !isSelectable(item)) return false;
-        return item.name.toLowerCase().startsWith(searchTerm);
-      });
-      if (matchIndex !== -1) {
-        setActive(matchIndex);
+      const searchTerm = rl.line.trim().toLowerCase();
+      if (searchTerm) {
+        const matchIndex = items.findIndex((item) => {
+          if (Separator.isSeparator(item) || !isSelectable(item)) return false;
+          return stripAnsiAndSymbols(item.name).toLowerCase().startsWith(searchTerm);
+        });
+        if (matchIndex !== -1) {
+          setActive(matchIndex);
+        }
       }
       searchTimeoutRef.current = setTimeout(() => {
         rl.clearLine(0);
@@ -658,8 +801,7 @@ export const customConfirm = createPrompt((config, done) => {
         setError(theme.keywords.error({ yes, no }));
       }
     } else if (isBackspaceKey(key)) {
-      rl.clearLine(0);
-      setValue('');
+      setValue(rl.line);
       setError(undefined);
     } else {
       setValue(rl.line);
