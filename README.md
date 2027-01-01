@@ -1,159 +1,108 @@
-# 🎵 mscfetch
+# 🎵 mscfetch v2 (Rust + Ratatui)
 
 [![npm version](https://img.shields.io/npm/v/mscfetch.svg?color=cb3837)](https://www.npmjs.com/package/mscfetch)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org/)
+[![Rust](https://img.shields.io/badge/Rust-Ratatui_TUI-f97316)](https://www.rust-lang.org/)
 
-An interactive terminal CLI that searches YouTube, imports direct URLs or playlists, accumulates media into a batch queue, and downloads as high-fidelity MP3 audio or MP4 video with custom quality tiers.
+A fast, dependable terminal music & video fetcher written in **Rust** with a **3-tab Ratatui TUI**, streaming headless `--json` / `--ndjson` API, Xvid AVI batch converter, and zero-install `npx` delivery.
 
 ---
 
 ## ⚡ Quick Start
 
-Run directly with zero installation via `npx`:
+Run directly with zero installation via `npx` (downloads the prebuilt native binary for your OS):
 
 ```bash
 npx mscfetch
 ```
 
-Or install globally on your system:
+Or install globally:
 
 ```bash
 npm install -g mscfetch
 mscfetch
 ```
 
-### Non-Interactive (Headless) Mode
-
-Pass a search query or URL directly to skip the interactive TUI:
+Or build from source with Cargo:
 
 ```bash
-mscfetch "never gonna give you up" -o "./music" -f mp3 -Q 320k --json
+cargo build --release
+./target/release/mscfetch
 ```
 
-Download directly as Xvid AVI (360p default, auto-numbered `1-title.avi`):
+---
+
+## 🖥️ 3-Tab Ratatui TUI
+
+Launch `mscfetch` with no arguments (or `mscfetch -o <dir>`) to open the interactive cockpit:
+
+- **`[1] Search & Queue`:** Smart search/URL bar (auto-detects pasted YouTube links & playlists), 60/40 split pane with live `/` filtering, `Space`/`d` queue toggling, `a` select-all, `x`/`c` queue management, and `D` for the Download Options modal (`MP3` / `MP4` / `AVI Xvid`, quality tier, auto-numbering, overwrite).
+- **`[2] Downloads`:** Live per-track `%` gauge, speed, ETA, status badges (`Queued` / `Downloading` / `Converting` / `Done` / `Skipped` / `Failed`), `r` retry failed, and clean `Esc` / `Ctrl+C` process-tree cancellation.
+- **`[3] Xvid Converter`:** Batch-convert local `.mp4` folders to sequentially numbered Xvid `.avi` files (`1-song.avi`) with quality scaling and live conversion logs.
+- **Controls:** Keyboard-first (`1/2/3`, `Tab`, `↑↓`/`jk`, `/`, `s`, `D`, `?`, `Esc`) + mouse click & scroll, with `NO_COLOR` fallback.
+
+---
+
+## 🤖 Non-Interactive (Headless) Mode
+
+Pass a query, URL, or `--convert <dir>` to run headlessly (ideal for scripts and companion apps):
 
 ```bash
+# Search-only with structured JSON (schemaVersion: 2)
+mscfetch -q "never gonna give you up" --search-only -n 5 --json
+
+# Download MP3 (320k) with real-time NDJSON progress & clean timeout
+mscfetch -q "https://youtu.be/dQw4w9WgXcQ" -o "./music" -f mp3 -Q 320k --timeout 170 --ndjson
+
+# Download directly as auto-numbered Xvid AVI (360p default)
 mscfetch "never gonna give you up" -f avi -Q 360p --numbered -o "./car-usb"
+
+# Batch-convert an existing folder of .mp4 files to Xvid .avi
+mscfetch --convert "./mp4-folder" -o "./xvid-folder" -Q 480p --json
 ```
 
-Batch-convert an existing folder of `.mp4` files into sequentially numbered Xvid `.avi` files:
+### CLI Options
 
-```bash
-mscfetch --convert "./mp4-folder" -o "./xvid-folder"
-```
-
-Flags: `-q/--query`, `-o/--output <dir>`, `-f/--format <mp3|mp4|avi>`, `-Q/--quality <tier>`, `-n/--limit <count>`, `-c/--convert <dir>`, `--numbered`, `--no-numbered`, `--search-only`, `--overwrite`, `--json`, `-y/--yes`, `-h/--help`, `-v/--version`.
+| Flag | Description |
+| :--- | :--- |
+| `-q, --query <text>` | Search query or direct URL(s) (or pass positionally) |
+| `-o, --output <dir>` | Output directory (default: `~/Downloads/MusicDownloads`) |
+| `-f, --format <fmt>` | Output format: `mp3` \| `mp4` \| `avi` (default: `mp3`) |
+| `-Q, --quality <tier>` | Audio: `320k`, `256k`, `192k`, `128k` · Video/Xvid: `best`, `1080p`, `720p`, `480p`, `360p` |
+| `-n, --limit <count>` | Max tracks to download/return (default: `1` download, `5` search-only, all URLs) |
+| `-c, --convert <dir>` | Batch-convert all `.mp4` files in `<dir>` to Xvid `.avi` |
+| `--numbered` / `--no-numbered` | Enable auto-numbering on AVI downloads / disable on `--convert` |
+| `--search-only` | Return search results without downloading |
+| `--overwrite` | Overwrite existing files (default: skip existing) |
+| `--timeout <sec>` | Per-operation timeout with full child-tree termination |
+| `--concurrency <n>` | Max parallel downloads (default: `2`) |
+| `--cookies <file>` | Netscape `cookies.txt` path (or env `MSCFETCH_COOKIES`) |
+| `--cookies-from-browser <name>` | Browser profile for cookies (or env `MSCFETCH_COOKIES_FROM_BROWSER`) |
+| `--json` | Emit a single `schemaVersion: 2` JSON object to `stdout` |
+| `--ndjson` | Stream newline-delimited JSON progress & summary events to `stdout` |
+| `-y, --yes` | Force non-interactive mode |
+| `-h, --help` / `-v, --version` | Show help or version |
 
 ---
 
-## 📋 Prerequisites
+## 📋 Prerequisites & Dependency Handling
 
-1. **[Node.js](https://nodejs.org/)** (v18 or higher)
-2. **[FFmpeg](https://ffmpeg.org/download.html)** in your system PATH (required for audio conversion, video merging, and metadata embedding)
-
-### Installing FFmpeg
-
-If FFmpeg is not detected, `mscfetch` will automatically offer to install it for you on supported platforms. You can also install it manually:
-
-- **Windows**:
-  ```powershell
-  winget install Gyan.FFmpeg
-  ```
-  *(or via Chocolatey: `choco install ffmpeg`)*
-
-- **macOS**:
-  ```bash
-  brew install ffmpeg
-  ```
-
-- **Linux (Ubuntu/Debian)**:
-  ```bash
-  sudo apt-get update && sudo apt-get install -y ffmpeg
-  ```
-
----
-
-## 🚀 Features
-
-- **🔍 Robust Keyword Search**: Strips unwanted quotes, cleans HTML entities, safely parses multiline responses, and filters unplayable upcoming/live streams.
-- **🔗 Direct Link & Playlist Batching**: Paste single or multiple URLs (space, comma, or newline separated) or full YouTube playlists directly into the CLI.
-- **⚡ Smart Search Bar**: Pasting a direct URL into the regular search prompt automatically routes to direct media fetching rather than querying for the URL string.
-- **📦 Dual Format Support (MP3 & MP4)**:
-  - **🎵 MP3 Audio**: Extract audio with embedded ID3 metadata.
-  - **🎬 MP4 Video**: Download full video streams merged with high-quality audio.
-- **🎛️ Quality Preset Tiers**:
-  - **Audio (MP3)**: `Best Available (~320kbps VBR 0)` *(Default)*, `256 kbps`, `192 kbps`, `128 kbps`.
-  - **Video (MP4)**: `Best Available (Source Max / 4K / 1080p)` *(Default)*, `1080p (FHD)`, `720p (HD)`, `480p (SD)`, `360p (Data Saver)`.
-- **📋 Multi-Search Batch Queue**: Search tracks, paste links, and assemble a batch before downloading everything in one run.
-- **⚡ 2-Worker Concurrency Pool**: Parallelizes downloads with rate-limit protection.
-- **🛡️ Windows/Unix Filename Sanitizer**: Automatically cleans illegal characters (`<>:"/\|?*`) and protects against path traversal.
-- **📂 Cross-Platform Downloads**: Automatically resolves and saves output directly to `~/Downloads/MusicDownloads`.
-
----
-
-## 💻 Workflow Example
-
-```
-🎵 Music Fetcher CLI 🎵
-
-? 🔍 Search YouTube (Esc to exit): Green Day Wake Me Up When September Ends
-✔ Found tracks
-
-? 🎵 Select Tracks (mark with Space or d):
-  [ ] 1.  Green Day - Wake Me Up When September Ends          Green Day               4:45
-  [x] 2.  Green Day - Wake Me Up When September Ends (Video)   Green Day               4:45
-
-✔ Added 1 track(s) to queue. Total queued: 1
-
-? ⚡ Action Menu (Esc to search):
-❯ 🔍 Search & add more songs
-  🔗 Paste link(s) / playlist
-  ⬇️  Download queue [1 track]
-  🗑️  Clear queue
-  ❌ Exit
-
-? 📦 Select Download Format:
-❯ 🎵 MP3 Audio (Best Available) • default high fidelity
-  🎬 MP4 Video (Best Available) • default highest resolution
-
-? 🔊 Select Audio Quality:
-❯ 🌟 Best Available (~320 kbps) • highest fidelity VBR 0 (Default)
-  🎵 256 kbps • high quality VBR 2
-  🎵 192 kbps • standard audio quality VBR 4
-  🎵 128 kbps • compact / small file size
-
-⬇️  Starting batch MP3 (Best / 320kbps) download of 1 track(s)...
-✔ [1/1] Downloaded (MP3 Best / 320kbps): Green Day - Wake Me Up When September Ends (Video)
-✔ Completed! All files saved to: C:\Users\...\Downloads\MusicDownloads
-```
+- **`yt-dlp` (Automatic 3-tier resolution):** Uses system `PATH` -> managed cache (`~/.cache/mscfetch/bin/yt-dlp`) -> automatic first-run download with SHA-256 verification and 24h update check.
+- **`FFmpeg` (Required for conversion/merging):** In TUI mode, `mscfetch` offers to run your OS install command automatically (`winget`, `brew`, `apt-get`, `dnf`, `pacman`, `apk`, `zypper`). In headless `--json`/`--ndjson` mode, missing FFmpeg emits `errorCode: "FFMPEG_NOT_FOUND"`.
 
 ---
 
 ## 🏗️ Architecture
 
-Built using native ES Modules (`"type": "module"`) following a clean Model-View-Controller (MVC) pattern:
-
-```
+```text
+├── Cargo.toml                  # Rust workspace manifest
+├── crates/
+│   ├── mscfetch-core/          # Search, URL extraction, 3-tier yt-dlp, download pool, Xvid converter, process tree manager
+│   └── mscfetch-cli/           # Clap CLI, headless --json/--ndjson runner, Ratatui 3-tab TUI
 ├── bin/
-│   └── index.js              # Executable entrypoint (#!/usr/bin/env node)
-├── src/
-│   ├── config/
-│   │   └── paths.js          # Cross-platform ~/Downloads/MusicDownloads resolution
-│   ├── controllers/
-│   │   └── appController.js  # Main application event & queue loop
-│   ├── models/
-│   │   └── track.js          # Track data structure & duration formatting
-│   ├── services/
-│   │   ├── searchService.js  # yt-dlp metadata query & URL playlist resolution
-│   │   └── downloadService.js# yt-dlp MP3/MP4 extraction & quality concurrency queue
-│   ├── utils/
-│   │   └── envCheck.js       # FFmpeg presence verification & auto-installer
-│   └── views/
-│       ├── customPrompts.js  # Non-destructive Esc navigation & selection controls
-│       └── terminalView.js   # Formatted tables, quality prompts, spinners, & menus
-├── package.json
-└── README.md
+│   └── index.js                # Thin zero-dependency npx launcher
+├── npm/                        # Platform optionalDependencies (@mscfetch/win32-x64, darwin-arm64, darwin-x64, linux-x64)
+└── .github/workflows/          # Cross-compile, GitHub Releases, and npm publish workflow
 ```
 
 ---

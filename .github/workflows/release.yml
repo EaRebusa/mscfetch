@@ -1,4 +1,4 @@
-name: Release mscfetch (Rust + npm)
+name: Release mscfetch (Rust + npm + GitHub Releases)
 
 on:
   push:
@@ -33,18 +33,22 @@ jobs:
             target: x86_64-pc-windows-msvc
             os: windows-latest
             bin: mscfetch.exe
+            release_name: mscfetch-win32-x64.exe
           - pkg: darwin-arm64
             target: aarch64-apple-darwin
             os: macos-14
             bin: mscfetch
+            release_name: mscfetch-darwin-arm64
           - pkg: darwin-x64
             target: x86_64-apple-darwin
             os: macos-14
             bin: mscfetch
+            release_name: mscfetch-darwin-x64
           - pkg: linux-x64
             target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             bin: mscfetch
+            release_name: mscfetch-linux-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -53,21 +57,26 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }} --bin mscfetch
-      - name: Stage platform binary
+      - name: Stage platform & release binaries
         shell: bash
         run: |
-          mkdir -p "npm/${{ matrix.pkg }}/bin"
+          mkdir -p "npm/${{ matrix.pkg }}/bin" release-assets
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "npm/${{ matrix.pkg }}/bin/${{ matrix.bin }}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "release-assets/${{ matrix.release_name }}"
           if [[ "${{ matrix.bin }}" != *.exe ]]; then
-            chmod +x "npm/${{ matrix.pkg }}/bin/${{ matrix.bin }}"
+            chmod +x "npm/${{ matrix.pkg }}/bin/${{ matrix.bin }}" "release-assets/${{ matrix.release_name }}"
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: bin-${{ matrix.pkg }}
           path: npm/${{ matrix.pkg }}/bin/${{ matrix.bin }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.pkg }}
+          path: release-assets/${{ matrix.release_name }}
 
   publish:
-    name: Publish to npm & GitHub Release
+    name: Publish GitHub Release & npm
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -80,7 +89,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Assemble platform packages & publish
+      - name: Collect GitHub Release assets
+        run: |
+          mkdir -p dist-release
+          cp artifacts/release-*/* dist-release/
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist-release/*
+      - name: Assemble platform packages & publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
