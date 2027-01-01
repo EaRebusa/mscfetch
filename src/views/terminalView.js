@@ -44,10 +44,11 @@ export function getDisplayWidth(str) {
 
 export function truncateDisplay(str, maxWidth) {
   if (maxWidth <= 0) return '';
-  if (getDisplayWidth(str) <= maxWidth) return str;
+  const plain = String(str ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+  if (getDisplayWidth(plain) <= maxWidth) return plain;
   let result = '';
   let width = 0;
-  for (const ch of String(str)) {
+  for (const ch of plain) {
     const code = ch.codePointAt(0);
     const w = code === 0xfe0f || code === 0x200d ? 0 : isWideCodePoint(code) ? 2 : 1;
     if (width + w > maxWidth - 1) break;
@@ -55,6 +56,25 @@ export function truncateDisplay(str, maxWidth) {
     width += w;
   }
   return result + '…';
+}
+
+export function truncateDisplayStart(str, maxWidth) {
+  if (maxWidth <= 0) return '';
+  const plain = String(str ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+  if (getDisplayWidth(plain) <= maxWidth) return plain;
+  if (maxWidth === 1) return '…';
+  const chars = Array.from(plain);
+  let width = 0;
+  const kept = [];
+  for (let i = chars.length - 1; i >= 0; i--) {
+    const ch = chars[i];
+    const code = ch.codePointAt(0);
+    const w = code === 0xfe0f || code === 0x200d ? 0 : isWideCodePoint(code) ? 2 : 1;
+    if (width + w > maxWidth - 1) break;
+    kept.push(ch);
+    width += w;
+  }
+  return '…' + kept.reverse().join('');
 }
 
 export function padEndDisplay(str, targetWidth) {
@@ -284,8 +304,11 @@ export async function promptQualitySelection(format) {
 
 export async function promptXvidNumbering() {
   return await customConfirm({
-    message: chalk.hex('#38bdf8')('Auto-number AVI files sequentially (e.g. 1-song.avi, 2-song.avi)?'),
+    message:
+      chalk.hex('#38bdf8')('Auto-number AVI files sequentially (e.g. 1-song.avi, 2-song.avi)?') +
+      chalk.dim(' (Esc to go back)'),
     default: true,
+    cancelValue: BACK_ACTION,
   });
 }
 
@@ -306,6 +329,7 @@ export async function promptConvertDirs(defaultInputDir) {
   if (outputDir === BACK_ACTION) return BACK_ACTION;
 
   const numbered = await promptXvidNumbering();
+  if (numbered === BACK_ACTION) return BACK_ACTION;
 
   return {
     inputDir: inputDir.trim(),
@@ -321,7 +345,7 @@ export async function promptQueueAction(queue) {
       : chalk.dim('[empty]');
   const choices = [
     {
-      name: `${chalk.hex('#38bdf8')('🔍 Search & add more songs')} ${chalk.dim('• query YouTube (up to 50 results)')}`,
+      name: `${chalk.hex('#38bdf8')('🔍 Search & add more songs')} ${chalk.dim('• query YouTube (up to 25 results)')}`,
       short: 'Search',
       value: 'search',
     },
@@ -433,10 +457,7 @@ export function displayBanner(customDir) {
 
   const pathLabel = '📁 Download folder: ';
   const maxPathWidth = Math.max(10, innerWidth - getDisplayWidth(pathLabel));
-  const displayPath =
-    getDisplayWidth(savePath) > maxPathWidth
-      ? '…' + savePath.slice(-(maxPathWidth - 1))
-      : savePath;
+  const displayPath = truncateDisplayStart(savePath, maxPathWidth);
   const pathLine = chalk.hex('#94a3b8')(pathLabel) + chalk.hex('#a78bfa')(displayPath);
 
   console.log(chalk.cyan(`\n╭${border}╮`));

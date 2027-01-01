@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runTrackedCommand } from '../utils/processManager.js';
 
 /**
  * Scans outputDir for files matching "<number>-<name>" (e.g., "46-song.avi")
@@ -99,7 +99,7 @@ function cleanupPartialFile(filePath) {
  * Converts a single MP4 (or other video) file into an Xvid AVI file using FFmpeg.
  */
 export async function convertMp4ToXvid(inputFile, outputFile, options = {}) {
-  const { overwrite = false, maxHeight } = options;
+  const { overwrite = false, maxHeight, timeoutMs = 0 } = options;
 
   if (!inputFile || !fs.existsSync(inputFile)) {
     return {
@@ -127,45 +127,39 @@ export async function convertMp4ToXvid(inputFile, outputFile, options = {}) {
 
   const args = buildXvidFFmpegArgs(inputFile, outputFile, { overwrite, maxHeight });
 
-  return await new Promise((resolve) => {
-    const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
-    let stderr = '';
-
-    proc.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
-    });
-
-    proc.on('error', (err) => {
-      cleanupPartialFile(outputFile);
-      resolve({
-        success: false,
+  try {
+    await runTrackedCommand('ffmpeg', args, { timeoutMs });
+    if (fs.existsSync(outputFile)) {
+      return {
+        success: true,
         skipped: false,
         inputPath: inputFile,
         outputPath: outputFile,
-        error: err.message,
-      });
-    });
-
-    proc.on('close', (code) => {
-      if (code === 0 && fs.existsSync(outputFile)) {
-        resolve({
-          success: true,
-          skipped: false,
-          inputPath: inputFile,
-          outputPath: outputFile,
-        });
-      } else {
-        cleanupPartialFile(outputFile);
-        resolve({
-          success: false,
-          skipped: false,
-          inputPath: inputFile,
-          outputPath: outputFile,
-          error: code === 0 ? 'FFmpeg exited 0 but output file was not created' : extractFFmpegError(stderr),
-        });
-      }
-    });
-  });
+      };
+    }
+    cleanupPartialFile(outputFile);
+    return {
+      success: false,
+      skipped: false,
+      inputPath: inputFile,
+      outputPath: outputFile,
+      error: 'FFmpeg exited 0 but output file was not created',
+    };
+  } catch (err) {
+    cleanupPartialFile(outputFile);
+    return {
+      success: false,
+      skipped: false,
+      inputPath: inputFile,
+      outputPath: outputFile,
+      error: err.timedOut
+        ? err.message
+        : err.stderr
+          ? extractFFmpegError(err.stderr)
+          : err.message,
+      ...(err.timedOut ? { errorCode: 'TIMEOUT' } : {}),
+    };
+  }
 }
 
 /**
@@ -173,7 +167,7 @@ export async function convertMp4ToXvid(inputFile, outputFile, options = {}) {
  * Mirrors Converter.py behavior with sequential "<N>-<baseName>.avi" numbering.
  */
 export async function convertDirectoryToXvid(inputDir, outputDir, onUpdate, options = {}) {
-  const { numbered = true, overwrite = false, maxHeight } = options;
+  const { numbered = true, overwrite = false, maxHeight, timeoutMs = 0 } = options;
 
   const resolvedInput = path.resolve(inputDir);
   const resolvedOutput = path.resolve(outputDir);
@@ -210,8 +204,25 @@ export async function convertDirectoryToXvid(inputDir, outputDir, onUpdate, opti
     const filename = mp4Files[i];
     const inputPath = path.join(resolvedInput, filename);
     const baseName = path.basename(filename, path.extname(filename));
-    const outputFilename = numbered ? `${nextNum}-${baseName}.avi` : `${baseName}.avi`;
-    const outputPath = path.join(resolvedOutput, outputFilename);
+
+    let outputFilename;
+    let outputPath;
+    let reusedExistingNumbered = false;
+
+    if (numbered) {
+      const existing = findExistingNumberedFile(resolvedOutput, baseName, 'avi');
+      if (existing) {
+        reusedExistingNumbered = true;
+        outputPath = existing;
+        outputFilename = path.basename(existing);
+      } else {
+        outputFilename = `${nextNum}-${baseName}.avi`;
+        outputPath = path.join(resolvedOutput, outputFilename);
+      }
+    } else {
+      outputFilename = `${baseName}.avi`;
+      outputPath = path.join(resolvedOutput, outputFilename);
+    }
 
     if (typeof onUpdate === 'function') {
       onUpdate({
@@ -224,10 +235,20 @@ export async function convertDirectoryToXvid(inputDir, outputDir, onUpdate, opti
       });
     }
 
-    const res = await convertMp4ToXvid(inputPath, outputPath, { overwrite, maxHeight });
+    let res;
+    if (reusedExistingNumbered && !overwrite) {
+      res = {
+        success: true,
+        skipped: true,
+        inputPath,
+        outputPath,
+      };
+    } else {
+      res = await convertMp4ToXvid(inputPath, outputPath, { overwrite, maxHeight, timeoutMs });
+    }
     results.push({ filename, outputFilename, ...res });
 
-    if (numbered && res.success) {
+    if (numbered && !reusedExistingNumbered && res.success && !res.skipped) {
       nextNum++;
     }
 

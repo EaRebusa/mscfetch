@@ -27,7 +27,12 @@ Options:
       --no-numbered       Disable auto-numbering during --convert
       --search-only       Return search results without downloading
       --overwrite         Overwrite existing files (default: skip existing)
-      --json              Output machine-readable JSON to stdout
+      --timeout <sec>     Per-operation timeout in seconds
+      --concurrency <n>   Max parallel downloads (default: 2)
+      --cookies <file>    Path to Netscape cookies.txt (or env MSCFETCH_COOKIES)
+      --cookies-from-browser <name>  Browser profile for cookies (or env MSCFETCH_COOKIES_FROM_BROWSER)
+      --json              Output single machine-readable JSON object to stdout
+      --ndjson            Stream newline-delimited JSON progress & summary events
   -y, --yes               Force non-interactive mode
   -h, --help              Show this help message
   -v, --version           Show version`);
@@ -39,16 +44,25 @@ function getVersion() {
   return pkg.version;
 }
 
-function emitCliError(message, wantJson) {
-  if (wantJson) {
-    console.log(JSON.stringify({ success: false, error: message }));
+function emitCliError(message, wantStructured, errorCode = 'INVALID_ARGS', isNdjson = false) {
+  if (wantStructured) {
+    process.stdout.write(
+      `${JSON.stringify({
+        schemaVersion: 2,
+        ...(isNdjson ? { event: 'error' } : {}),
+        success: false,
+        errorCode,
+        error: message,
+      })}\n`
+    );
   } else {
     console.error(`Error: ${message}`);
   }
 }
 
 async function main() {
-  const rawWantJson = process.argv.includes('--json');
+  const rawWantNdjson = process.argv.includes('--ndjson');
+  const rawWantStructured = process.argv.includes('--json') || rawWantNdjson;
 
   let values;
   let positionals;
@@ -62,20 +76,28 @@ async function main() {
         quality: { type: 'string', short: 'Q' },
         limit: { type: 'string', short: 'n' },
         convert: { type: 'string', short: 'c' },
+        timeout: { type: 'string' },
+        concurrency: { type: 'string' },
+        cookies: { type: 'string' },
+        'cookies-from-browser': { type: 'string' },
         numbered: { type: 'boolean', default: false },
         'no-numbered': { type: 'boolean', default: false },
         'search-only': { type: 'boolean', default: false },
         overwrite: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
+        ndjson: { type: 'boolean', default: false },
         yes: { type: 'boolean', short: 'y', default: false },
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'v', default: false },
       },
     }));
   } catch (err) {
-    emitCliError(err.message, rawWantJson);
+    emitCliError(err.message, rawWantStructured, 'INVALID_ARGS', rawWantNdjson);
     process.exit(1);
   }
+
+  const wantStructured = Boolean(values.json || values.ndjson);
+  const isNdjson = Boolean(values.ndjson);
 
   if (values.help) {
     printHelp();
@@ -87,13 +109,65 @@ async function main() {
     process.exit(0);
   }
 
+  if (values.numbered && values['no-numbered']) {
+    emitCliError('Cannot combine --numbered and --no-numbered.', wantStructured, 'INVALID_ARGS', isNdjson);
+    process.exit(1);
+  }
+
+  if (values.json && values.ndjson) {
+    emitCliError('Cannot combine --json and --ndjson.', true, 'INVALID_ARGS', false);
+    process.exit(1);
+  }
+
+  if (values.cookies !== undefined && values['cookies-from-browser'] !== undefined) {
+    emitCliError(
+      'Cannot combine --cookies and --cookies-from-browser.',
+      wantStructured,
+      'INVALID_ARGS',
+      isNdjson
+    );
+    process.exit(1);
+  }
+
+  let timeoutMs = 0;
+  if (values.timeout !== undefined) {
+    const parsedTimeout = Number(values.timeout);
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout <= 0) {
+      emitCliError(
+        `Invalid timeout "${values.timeout}". Expected a positive number of seconds.`,
+        wantStructured,
+        'INVALID_ARGS',
+        isNdjson
+      );
+      process.exit(1);
+    }
+    timeoutMs = Math.round(parsedTimeout * 1000);
+  }
+
+  let parsedConcurrency;
+  if (values.concurrency !== undefined) {
+    parsedConcurrency = Number(values.concurrency);
+    if (!Number.isInteger(parsedConcurrency) || parsedConcurrency < 1) {
+      emitCliError(
+        `Invalid concurrency "${values.concurrency}". Expected a positive integer.`,
+        wantStructured,
+        'INVALID_ARGS',
+        isNdjson
+      );
+      process.exit(1);
+    }
+  }
+
   if (values.convert !== undefined) {
     const exitCode = await runConvertHeadless({
       inputDir: values.convert,
       outputDir: values.output,
+      quality: values.quality,
       numbered: !values['no-numbered'],
       overwrite: values.overwrite,
+      timeoutMs,
       json: values.json,
+      ndjson: values.ndjson,
     });
     process.exit(exitCode);
   }
@@ -104,6 +178,7 @@ async function main() {
     query ||
       values.yes ||
       values.json ||
+      values.ndjson ||
       values['search-only'] ||
       values.format ||
       values.quality ||
@@ -115,7 +190,12 @@ async function main() {
     if (values.limit !== undefined) {
       parsedLimit = Number(values.limit);
       if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
-        emitCliError(`Invalid limit "${values.limit}". Expected a positive integer.`, values.json);
+        emitCliError(
+          `Invalid limit "${values.limit}". Expected a positive integer.`,
+          wantStructured,
+          'INVALID_ARGS',
+          isNdjson
+        );
         process.exit(1);
       }
     }
@@ -129,7 +209,12 @@ async function main() {
       searchOnly: values['search-only'],
       overwrite: values.overwrite,
       numbered: values.numbered,
+      timeoutMs,
+      concurrency: parsedConcurrency,
+      cookies: values.cookies,
+      cookiesFromBrowser: values['cookies-from-browser'],
       json: values.json,
+      ndjson: values.ndjson,
     });
     process.exit(exitCode);
   }
@@ -137,16 +222,28 @@ async function main() {
   if (!process.stdin.isTTY) {
     emitCliError(
       'No query provided and stdin is not a TTY. Pass a query/URL or --convert <dir> for headless mode.',
-      values.json
+      wantStructured,
+      'INVALID_ARGS',
+      isNdjson
     );
     process.exit(1);
   }
 
-  await runController({ outputDir: values.output });
+  await runController({
+    outputDir: values.output,
+    cookies: values.cookies,
+    cookiesFromBrowser: values['cookies-from-browser'],
+  });
 }
 
 main().catch((error) => {
-  const rawWantJson = process.argv.includes('--json');
-  emitCliError(error.message || String(error), rawWantJson);
+  const rawWantNdjson = process.argv.includes('--ndjson');
+  const rawWantStructured = process.argv.includes('--json') || rawWantNdjson;
+  emitCliError(
+    error.message || String(error),
+    rawWantStructured,
+    'UNEXPECTED_ERROR',
+    rawWantNdjson
+  );
   process.exit(1);
 });

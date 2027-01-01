@@ -1,8 +1,13 @@
 import path from 'node:path';
-import { checkFFmpeg, autoUpdateYtDlp, shouldCheckYtDlpUpdate } from '../utils/envCheck.js';
+import {
+  checkFFmpeg,
+  autoUpdateYtDlp,
+  shouldCheckYtDlpUpdate,
+  resolveAuthOptions,
+} from '../utils/envCheck.js';
 import { getDownloadDir } from '../config/paths.js';
 import { searchTracks, fetchTracksFromUrls, isDirectUrl } from '../services/searchService.js';
-import { downloadBatch } from '../services/downloadService.js';
+import { downloadBatch, isAuthRequiredError } from '../services/downloadService.js';
 import { convertDirectoryToXvid } from '../services/converterService.js';
 import {
   displayBanner,
@@ -22,12 +27,24 @@ import {
 } from '../views/terminalView.js';
 import chalk from 'chalk';
 
+const SCHEMA_VERSION = 2;
 const VALID_FORMATS = new Set(['mp3', 'mp4', 'avi']);
 const VALID_QUALITIES = {
   mp3: new Set(['320k', '256k', '192k', '128k']),
   mp4: new Set(['best', '1080p', '720p', '480p', '360p']),
   avi: new Set(['best', '1080p', '720p', '480p', '360p']),
 };
+const QUALITY_MAX_HEIGHT = {
+  '360p': 360,
+  '480p': 480,
+  '720p': 720,
+  '1080p': 1080,
+  best: undefined,
+};
+
+function emitJsonLine(obj) {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
+}
 
 /**
  * Runs a non-interactive batch MP4 -> Xvid AVI folder conversion.
@@ -36,14 +53,25 @@ export async function runConvertHeadless(options = {}) {
   const {
     inputDir,
     outputDir,
+    quality,
     numbered = true,
     overwrite = false,
+    timeoutMs = 0,
     json = false,
+    ndjson = false,
   } = options;
 
-  const emitFailure = (message) => {
-    if (json) {
-      console.log(JSON.stringify({ success: false, error: message }));
+  const wantStructured = Boolean(json || ndjson);
+
+  const emitFailure = (message, errorCode = 'CONVERSION_FAILED') => {
+    if (wantStructured) {
+      emitJsonLine({
+        schemaVersion: SCHEMA_VERSION,
+        ...(ndjson ? { event: 'error' } : {}),
+        success: false,
+        errorCode,
+        error: message,
+      });
     } else {
       console.error(`Error: ${message}`);
     }
@@ -51,13 +79,26 @@ export async function runConvertHeadless(options = {}) {
   };
 
   if (!inputDir || typeof inputDir !== 'string' || !inputDir.trim()) {
-    return emitFailure('Missing input directory for --convert.');
+    return emitFailure('Missing input directory for --convert.', 'INVALID_ARGS');
+  }
+
+  let maxHeight;
+  if (quality !== undefined) {
+    const resolvedQ = String(quality).toLowerCase();
+    if (!VALID_QUALITIES.avi.has(resolvedQ)) {
+      const allowed = Array.from(VALID_QUALITIES.avi).join(', ');
+      return emitFailure(
+        `Invalid quality "${quality}" for --convert. Allowed: ${allowed}.`,
+        'INVALID_ARGS'
+      );
+    }
+    maxHeight = QUALITY_MAX_HEIGHT[resolvedQ];
   }
 
   try {
     await checkFFmpeg({ nonInteractive: true });
   } catch (err) {
-    return emitFailure(err.message);
+    return emitFailure(err.message, 'FFMPEG_NOT_FOUND');
   }
 
   const resolvedInput = path.resolve(inputDir.trim());
@@ -65,7 +106,7 @@ export async function runConvertHeadless(options = {}) {
     ? path.resolve(outputDir)
     : path.join(resolvedInput, 'Xvid');
 
-  if (!json) {
+  if (!wantStructured) {
     console.log(`Converting MP4 files in ${resolvedInput} → ${resolvedOutput} (Xvid AVI)...`);
   }
 
@@ -75,6 +116,18 @@ export async function runConvertHeadless(options = {}) {
       resolvedInput,
       resolvedOutput,
       (update) => {
+        if (ndjson) {
+          emitJsonLine({
+            schemaVersion: SCHEMA_VERSION,
+            event: update.status,
+            index: update.index,
+            total: update.total,
+            filename: update.filename,
+            outputPath: update.outputPath,
+            ...(update.result ? { result: update.result } : {}),
+          });
+          return;
+        }
         if (json) return;
         if (update.status === 'completed') {
           if (update.result.success && update.result.skipped) {
@@ -88,19 +141,25 @@ export async function runConvertHeadless(options = {}) {
           }
         }
       },
-      { numbered, overwrite }
+      { numbered, overwrite, maxHeight, timeoutMs }
     );
   } catch (err) {
-    return emitFailure(err.message);
+    return emitFailure(err.message, 'CONVERSION_FAILED');
   }
 
   if (summary.total === 0) {
-    return emitFailure(`No .mp4 files found in ${resolvedInput}.`);
+    return emitFailure(`No .mp4 files found in ${resolvedInput}.`, 'NO_RESULTS');
   }
 
   const allSucceeded = summary.failed === 0;
-  if (json) {
-    console.log(JSON.stringify({ success: allSucceeded, ...summary }));
+  if (wantStructured) {
+    emitJsonLine({
+      schemaVersion: SCHEMA_VERSION,
+      ...(ndjson ? { event: 'summary' } : {}),
+      success: allSucceeded,
+      ...(!allSucceeded ? { errorCode: 'CONVERSION_FAILED' } : {}),
+      ...summary,
+    });
   } else {
     console.log(
       `Done: ${summary.succeeded} converted, ${summary.skipped} skipped, ${summary.failed} failed. Output: ${summary.outputDir}`
@@ -124,17 +183,30 @@ export async function runHeadless(options = {}) {
     searchOnly = false,
     overwrite = false,
     numbered = false,
+    timeoutMs = 0,
+    concurrency,
+    cookies,
+    cookiesFromBrowser,
     json = false,
+    ndjson = false,
   } = options;
 
+  const wantStructured = Boolean(json || ndjson);
   const resolvedFormat = format.toLowerCase();
   const defaultQuality =
     resolvedFormat === 'mp4' ? 'best' : resolvedFormat === 'avi' ? '360p' : '320k';
   const resolvedQuality = (quality || defaultQuality).toLowerCase();
 
-  const emitFailure = (message, extra = {}) => {
-    if (json) {
-      console.log(JSON.stringify({ success: false, error: message, ...extra }));
+  const emitFailure = (message, errorCode = 'DOWNLOAD_FAILED', extra = {}) => {
+    if (wantStructured) {
+      emitJsonLine({
+        schemaVersion: SCHEMA_VERSION,
+        ...(ndjson ? { event: 'error' } : {}),
+        success: false,
+        errorCode,
+        error: message,
+        ...extra,
+      });
     } else {
       console.error(`Error: ${message}`);
     }
@@ -142,28 +214,47 @@ export async function runHeadless(options = {}) {
   };
 
   if (!query || typeof query !== 'string' || query.trim().length === 0) {
-    return emitFailure('Missing search query or URL. Pass a query/URL or run without flags for interactive mode.');
+    return emitFailure(
+      'Missing search query or URL. Pass a query/URL or run without flags for interactive mode.',
+      'INVALID_ARGS'
+    );
   }
 
   if (!VALID_FORMATS.has(resolvedFormat)) {
-    return emitFailure(`Invalid format "${format}". Expected "mp3", "mp4", or "avi".`);
+    return emitFailure(
+      `Invalid format "${format}". Expected "mp3", "mp4", or "avi".`,
+      'INVALID_ARGS'
+    );
   }
 
   if (!VALID_QUALITIES[resolvedFormat].has(resolvedQuality)) {
     const allowed = Array.from(VALID_QUALITIES[resolvedFormat]).join(', ');
-    return emitFailure(`Invalid quality "${resolvedQuality}" for ${resolvedFormat}. Allowed: ${allowed}.`);
+    return emitFailure(
+      `Invalid quality "${resolvedQuality}" for ${resolvedFormat}. Allowed: ${allowed}.`,
+      'INVALID_ARGS'
+    );
   }
 
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-    return emitFailure(`Invalid limit "${limit}". Expected a positive integer.`);
+    return emitFailure(
+      `Invalid limit "${limit}". Expected a positive integer.`,
+      'INVALID_ARGS'
+    );
   }
 
   if (!searchOnly) {
     try {
       await checkFFmpeg({ nonInteractive: true });
     } catch (err) {
-      return emitFailure(err.message);
+      return emitFailure(err.message, 'FFMPEG_NOT_FOUND');
     }
+  }
+
+  let authOpts;
+  try {
+    authOpts = resolveAuthOptions({ cookies, cookiesFromBrowser });
+  } catch (err) {
+    return emitFailure(err.message, 'INVALID_ARGS');
   }
 
   const trimmedQuery = query.trim();
@@ -173,13 +264,26 @@ export async function runHeadless(options = {}) {
   try {
     const defaultLimit = searchOnly ? 5 : 1;
     const searchMax = direct ? limit : Math.max(limit ?? defaultLimit, 5);
-    tracks = await searchTracks(trimmedQuery, searchMax);
+    tracks = await searchTracks(trimmedQuery, searchMax, {
+      ...(timeoutMs > 0 ? { timeoutMs } : {}),
+      ...authOpts,
+    });
   } catch (err) {
-    return emitFailure(err.message);
+    const code =
+      err?.timedOut || err?.code === 'ETIMEDOUT'
+        ? 'TIMEOUT'
+        : isAuthRequiredError(err)
+          ? 'AUTH_REQUIRED'
+          : 'SEARCH_FAILED';
+    return emitFailure(err.message, code, err?.failedUrls ? { failedUrls: err.failedUrls } : {});
   }
 
+  const failedUrls = Array.isArray(tracks?.failedUrls) ? tracks.failedUrls : [];
+
   if (!tracks || tracks.length === 0) {
-    return emitFailure('No tracks found for the provided query or URL.');
+    return emitFailure('No tracks found for the provided query or URL.', 'NO_RESULTS', {
+      failedUrls,
+    });
   }
 
   const effectiveLimit = limit ?? (direct ? tracks.length : (searchOnly ? 5 : 1));
@@ -194,17 +298,19 @@ export async function runHeadless(options = {}) {
       duration: t.duration,
       durationFormatted: t.getFormattedDuration(),
       url: t.url,
+      thumbnail: t.thumbnail ?? null,
     }));
 
-    if (json) {
-      console.log(
-        JSON.stringify({
-          success: true,
-          query: trimmedQuery,
-          total: formatted.length,
-          results: formatted,
-        })
-      );
+    if (wantStructured) {
+      emitJsonLine({
+        schemaVersion: SCHEMA_VERSION,
+        ...(ndjson ? { event: 'summary' } : {}),
+        success: true,
+        query: trimmedQuery,
+        total: formatted.length,
+        results: formatted,
+        failedUrls,
+      });
     } else {
       formatted.forEach((item) => {
         console.log(`${item.index}. ${item.title} | ${item.channel} | ${item.durationFormatted} | ${item.url}`);
@@ -217,10 +323,10 @@ export async function runHeadless(options = {}) {
   try {
     targetDir = getDownloadDir(outputDir);
   } catch (err) {
-    return emitFailure(`Cannot prepare output directory "${outputDir}": ${err.message}`);
+    return emitFailure(`Cannot prepare output directory "${outputDir}": ${err.message}`, 'INVALID_ARGS');
   }
 
-  if (!json) {
+  if (!wantStructured) {
     console.log(
       `Downloading ${selectedTracks.length} track(s) as ${resolvedFormat.toUpperCase()} (${resolvedQuality}) to ${targetDir}...`
     );
@@ -229,6 +335,38 @@ export async function runHeadless(options = {}) {
   const results = await downloadBatch(
     selectedTracks,
     (update) => {
+      if (ndjson) {
+        if (update.status === 'started') {
+          emitJsonLine({
+            schemaVersion: SCHEMA_VERSION,
+            event: 'started',
+            index: update.index,
+            total: selectedTracks.length,
+            title: update.track.title,
+            url: update.track.url,
+          });
+        } else if (update.status === 'progress') {
+          emitJsonLine({
+            schemaVersion: SCHEMA_VERSION,
+            event: 'progress',
+            index: update.index,
+            total: selectedTracks.length,
+            title: update.track.title,
+            percent: update.progress.percent,
+            speed: update.progress.speed,
+            eta: update.progress.eta,
+          });
+        } else if (update.status === 'completed') {
+          emitJsonLine({
+            schemaVersion: SCHEMA_VERSION,
+            event: 'completed',
+            index: update.index,
+            total: selectedTracks.length,
+            result: update.result,
+          });
+        }
+        return;
+      }
       if (json) return;
       if (update.status === 'completed') {
         if (update.result.success && update.result.skipped) {
@@ -248,6 +386,9 @@ export async function runHeadless(options = {}) {
       outputDir: targetDir,
       overwrite,
       numbered,
+      timeoutMs,
+      concurrency,
+      ...authOpts,
     }
   );
 
@@ -256,23 +397,31 @@ export async function runHeadless(options = {}) {
   const succeeded = downloaded + skipped;
   const failed = results.length - succeeded;
   const allSucceeded = failed === 0 && succeeded > 0;
+  const firstError = results.find((r) => r && !r.success);
 
-  if (json) {
-    console.log(
-      JSON.stringify({
-        success: allSucceeded,
-        query: trimmedQuery,
-        outputDir: targetDir,
-        format: resolvedFormat,
-        quality: resolvedQuality,
-        total: results.length,
-        succeeded,
-        downloaded,
-        skipped,
-        failed,
-        results,
-      })
-    );
+  if (wantStructured) {
+    emitJsonLine({
+      schemaVersion: SCHEMA_VERSION,
+      ...(ndjson ? { event: 'summary' } : {}),
+      success: allSucceeded,
+      ...(!allSucceeded
+        ? {
+            errorCode: firstError?.errorCode || 'DOWNLOAD_FAILED',
+            error: firstError?.error || 'One or more downloads failed',
+          }
+        : {}),
+      query: trimmedQuery,
+      outputDir: targetDir,
+      format: resolvedFormat,
+      quality: resolvedQuality,
+      total: results.length,
+      succeeded,
+      downloaded,
+      skipped,
+      failed,
+      failedUrls,
+      results,
+    });
   } else {
     const skipText = skipped > 0 ? `, ${skipped} skipped` : '';
     console.log(`Done: ${downloaded} downloaded${skipText}, ${failed} failed. Output: ${targetDir}`);
@@ -299,6 +448,11 @@ export async function runController(options = {}) {
     }
   }
 
+  const authOpts = resolveAuthOptions({
+    cookies: options.cookies,
+    cookiesFromBrowser: options.cookiesFromBrowser,
+  });
+
   const targetDir = getDownloadDir(options.outputDir);
 
   displayBanner(targetDir);
@@ -322,11 +476,13 @@ export async function runController(options = {}) {
           }
         }
 
-        const spinnerText = isDirectUrl(query) ? 'Fetching media from link(s)...' : 'Searching YouTube (up to 50 results)...';
+        const spinnerText = isDirectUrl(query)
+          ? 'Fetching media from link(s)...'
+          : 'Searching YouTube (up to 25 results)...';
         const spinner = createSpinner(spinnerText).start();
         let tracks;
         try {
-          tracks = await searchTracks(query, 50);
+          tracks = await searchTracks(query, 25, authOpts);
         } finally {
           spinner.stop();
         }
@@ -395,7 +551,7 @@ export async function runController(options = {}) {
           const spinner = createSpinner('Fetching URL / playlist information...').start();
           let tracks;
           try {
-            tracks = await fetchTracksFromUrls(rawUrls);
+            tracks = await fetchTracksFromUrls(rawUrls, authOpts);
           } catch (err) {
             spinner.fail(chalk.hex('#ef4444')(`Failed: ${err.message}`));
             continue;
@@ -527,6 +683,9 @@ export async function runController(options = {}) {
 
             if (formatChoice === 'avi') {
               numberedChoice = await promptXvidNumbering();
+              if (numberedChoice === BACK_ACTION) {
+                continue; // Step back to format/quality selection
+              }
             }
             break;
           }
@@ -586,6 +745,7 @@ export async function runController(options = {}) {
               quality: qualityChoice,
               outputDir: targetDir,
               numbered: numberedChoice,
+              ...authOpts,
             }
           );
 

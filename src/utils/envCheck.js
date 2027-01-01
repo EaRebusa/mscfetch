@@ -9,6 +9,48 @@ import chalk from 'chalk';
 const UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const UPDATE_STAMP_PATH = path.join(os.tmpdir(), 'mscfetch-ytdlp-update.json');
 
+export function resolveAuthOptions({ cookies, cookiesFromBrowser } = {}, env = process.env) {
+  if (cookies !== undefined && cookiesFromBrowser !== undefined) {
+    throw new Error('Cannot combine --cookies and --cookies-from-browser.');
+  }
+
+  if (cookies !== undefined) {
+    const cliCookies = String(cookies).trim();
+    if (!cliCookies) {
+      throw new Error('Empty path provided for --cookies.');
+    }
+    const resolvedPath = path.resolve(cliCookies);
+    if (!fs.existsSync(resolvedPath)) {
+      throw new Error(`Cookies file not found: ${resolvedPath}`);
+    }
+    return { cookies: resolvedPath, cookiesFromBrowser: undefined };
+  }
+
+  if (cookiesFromBrowser !== undefined) {
+    const cliBrowser = String(cookiesFromBrowser).trim();
+    if (!cliBrowser) {
+      throw new Error('Empty browser name provided for --cookies-from-browser.');
+    }
+    return { cookies: undefined, cookiesFromBrowser: cliBrowser };
+  }
+
+  const envCookies = (env.MSCFETCH_COOKIES || '').trim();
+  if (envCookies) {
+    const resolvedPath = path.resolve(envCookies);
+    if (!fs.existsSync(resolvedPath)) {
+      throw new Error(`Cookies file not found: ${resolvedPath}`);
+    }
+    return { cookies: resolvedPath, cookiesFromBrowser: undefined };
+  }
+
+  const envBrowser = (env.MSCFETCH_COOKIES_FROM_BROWSER || '').trim();
+  if (envBrowser) {
+    return { cookies: undefined, cookiesFromBrowser: envBrowser };
+  }
+
+  return { cookies: undefined, cookiesFromBrowser: undefined };
+}
+
 export function resolveYtDlpBinary() {
   try {
     const require = createRequire(import.meta.url);
@@ -45,8 +87,8 @@ function writeUpdateStamp(stampPath = UPDATE_STAMP_PATH) {
  * Checks for yt-dlp updates at most once every 24 hours (unless force=true).
  * Never throws or blocks startup if offline or lacking write permissions.
  */
-export async function autoUpdateYtDlp({ force = false } = {}) {
-  if (!force && !shouldCheckYtDlpUpdate()) {
+export async function autoUpdateYtDlp({ force = false, stampPath = UPDATE_STAMP_PATH } = {}) {
+  if (!force && !shouldCheckYtDlpUpdate(Date.now(), stampPath)) {
     return { checked: false, updated: false };
   }
 
@@ -55,14 +97,13 @@ export async function autoUpdateYtDlp({ force = false } = {}) {
     return { checked: false, updated: false };
   }
 
-  writeUpdateStamp();
-
   return await new Promise((resolve) => {
-    execFile(binPath, ['-U'], { timeout: 15000 }, (err, stdout = '') => {
+    execFile(binPath, ['-U'], { timeout: 15000, windowsHide: true }, (err, stdout = '') => {
       if (err) {
         resolve({ checked: true, updated: false, error: err.message });
         return;
       }
+      writeUpdateStamp(stampPath);
       const updated = /Updating to|Updated yt-dlp/i.test(stdout);
       resolve({ checked: true, updated, output: stdout.trim() });
     });

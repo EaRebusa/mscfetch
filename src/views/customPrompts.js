@@ -321,36 +321,37 @@ export const customCheckbox = createPrompt((config, done) => {
 
   const message = theme.style.message(config.message, status);
   let description;
-  const page =
-    visibleItems.length > 0
-      ? usePagination({
-          items: visibleItems,
-          active: safeActive,
-          renderItem({ item, isActive }) {
-            if (Separator.isSeparator(item)) {
-              return ` ${item.separator}`;
-            }
-            const cursor = isActive ? styleText('cyan', `${figures.pointer} `) : '  ';
-            if (item.disabled) {
-              const disabledLabel = typeof item.disabled === 'string' ? item.disabled : '(disabled)';
-              const checkbox = item.checked
-                ? theme.icon.disabledChecked
-                : theme.icon.disabledUnchecked;
-              return theme.style.disabled(`${cursor}${checkbox} ${item.name} ${disabledLabel}`);
-            }
-            if (isActive) {
-              description = item.description;
-            }
-            const checkbox = item.checked
-              ? styleText('green', `${figures.circleFilled} `)
-              : styleText('dim', `${figures.circle} `);
-            const name = item.checked ? item.checkedName : item.name;
-            return `${cursor}${checkbox}${name}`;
-          },
-          pageSize,
-          loop,
-        })
-      : styleText('yellow', '  No tracks match your filter. Press Esc to clear.');
+  const hasVisibleItems = visibleItems.length > 0;
+  const paginationPage = usePagination({
+    items: hasVisibleItems ? visibleItems : [new Separator('')],
+    active: hasVisibleItems ? safeActive : 0,
+    renderItem({ item, isActive }) {
+      if (Separator.isSeparator(item)) {
+        return ` ${item.separator}`;
+      }
+      const cursor = isActive ? styleText('cyan', `${figures.pointer} `) : '  ';
+      if (item.disabled) {
+        const disabledLabel = typeof item.disabled === 'string' ? item.disabled : '(disabled)';
+        const checkbox = item.checked
+          ? theme.icon.disabledChecked
+          : theme.icon.disabledUnchecked;
+        return theme.style.disabled(`${cursor}${checkbox} ${item.name} ${disabledLabel}`);
+      }
+      if (isActive) {
+        description = item.description;
+      }
+      const checkbox = item.checked
+        ? styleText('green', `${figures.circleFilled} `)
+        : styleText('dim', `${figures.circle} `);
+      const name = item.checked ? item.checkedName : item.name;
+      return `${cursor}${checkbox}${name}`;
+    },
+    pageSize,
+    loop,
+  });
+  const page = hasVisibleItems
+    ? paginationPage
+    : styleText('yellow', '  No tracks match your filter. Press Esc to clear.');
 
   if (status === 'done') {
     if (isCancelledRef.current) {
@@ -788,7 +789,7 @@ export const customConfirm = createPrompt((config, done) => {
     if (isEscapeKey(key)) {
       isCancelledRef.current = true;
       setStatus('done');
-      done(false);
+      done('cancelValue' in config ? config.cancelValue : false);
       return;
     }
 

@@ -1,5 +1,9 @@
 import ytDlp from 'yt-dlp-exec';
 import { Track } from '../models/track.js';
+import { resolveYtDlpBinary } from '../utils/envCheck.js';
+import { runTrackedCommand } from '../utils/processManager.js';
+
+const DEFAULT_SEARCH_TIMEOUT_MS = 45000;
 
 const PROTOCOL_URL_REGEX = /^https?:\/\/[^\s/$.?#].\S*$/i;
 const WWW_URL_REGEX = /^www\.[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(\/\S*)?$/i;
@@ -58,6 +62,13 @@ export function extractUrls(input) {
   return urls;
 }
 
+function safeFromCodePoint(cp, fallback) {
+  if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    return fallback;
+  }
+  return String.fromCodePoint(cp);
+}
+
 export function cleanHtmlEntities(str) {
   if (!str || typeof str !== 'string') return str;
   return str
@@ -66,8 +77,16 @@ export function cleanHtmlEntities(str) {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
+    .replace(/&#x([0-9a-fA-F]+);/g, (match, hex) => safeFromCodePoint(parseInt(hex, 16), match))
+    .replace(/&#(\d+);/g, (match, dec) => safeFromCodePoint(parseInt(dec, 10), match));
+}
+
+async function execYtDlpQuery(target, flags, { timeoutMs = DEFAULT_SEARCH_TIMEOUT_MS } = {}) {
+  const binPath = resolveYtDlpBinary();
+  if (binPath && typeof ytDlp.args === 'function') {
+    return await runTrackedCommand(binPath, ytDlp.args(target, flags), { timeoutMs });
+  }
+  return await ytDlp.exec(target, flags);
 }
 
 function parseYtDlpOutput(stdout) {
@@ -138,12 +157,16 @@ export async function fetchTracksFromUrls(urls, options = {}) {
         flatPlaylist: true,
         noWarnings: true,
         jsRuntimes: 'node',
+        ...(options.cookies ? { cookies: options.cookies } : {}),
+        ...(options.cookiesFromBrowser ? { cookiesFromBrowser: options.cookiesFromBrowser } : {}),
       };
       if (Number.isInteger(options.maxResults) && options.maxResults > 0) {
         ytdlpOpts.playlistEnd = options.maxResults;
       }
 
-      const rawOutput = await ytDlp.exec(url, ytdlpOpts);
+      const rawOutput = await execYtDlpQuery(url, ytdlpOpts, {
+        timeoutMs: options.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS,
+      });
       const parsed = parseYtDlpOutput(rawOutput.stdout);
       if (!parsed) {
         failedUrls.push({ url, error: 'Unable to parse metadata response' });
@@ -172,7 +195,13 @@ export async function fetchTracksFromUrls(urls, options = {}) {
 
   if (collectedTracks.length === 0 && failedUrls.length > 0) {
     const summary = failedUrls.map((f) => `"${f.url}": ${f.error}`).join('; ');
-    throw new Error(`Failed to fetch media from URL(s): ${summary}`);
+    const err = new Error(`Failed to fetch media from URL(s): ${summary}`);
+    if (failedUrls.every((f) => /timed out/i.test(f.error))) {
+      err.code = 'ETIMEDOUT';
+      err.timedOut = true;
+    }
+    err.failedUrls = failedUrls;
+    throw err;
   }
 
   Object.defineProperty(collectedTracks, 'failedUrls', {
@@ -183,25 +212,37 @@ export async function fetchTracksFromUrls(urls, options = {}) {
   return collectedTracks;
 }
 
-export async function searchTracks(query, maxResults = 50) {
+export async function searchTracks(query, maxResults = 50, options = {}) {
   if (!query || typeof query !== 'string' || query.trim().length === 0) {
     throw new Error('Valid search query required');
   }
 
   const sanitizedQuery = query.trim().replace(/^["']+|["']+$/g, '').trim();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
 
   // If query is one or multiple direct URLs, fetch directly
   if (isDirectUrl(sanitizedQuery)) {
-    return await fetchTracksFromUrls(sanitizedQuery, { maxResults });
+    return await fetchTracksFromUrls(sanitizedQuery, {
+      maxResults,
+      timeoutMs,
+      cookies: options.cookies,
+      cookiesFromBrowser: options.cookiesFromBrowser,
+    });
   }
 
   try {
-    const rawOutput = await ytDlp.exec(`ytsearch${maxResults}:${sanitizedQuery}`, {
-      dumpSingleJson: true,
-      flatPlaylist: true,
-      noWarnings: true,
-      jsRuntimes: 'node',
-    });
+    const rawOutput = await execYtDlpQuery(
+      `ytsearch${maxResults}:${sanitizedQuery}`,
+      {
+        dumpSingleJson: true,
+        flatPlaylist: true,
+        noWarnings: true,
+        jsRuntimes: 'node',
+        ...(options.cookies ? { cookies: options.cookies } : {}),
+        ...(options.cookiesFromBrowser ? { cookiesFromBrowser: options.cookiesFromBrowser } : {}),
+      },
+      { timeoutMs }
+    );
 
     const parsed = parseYtDlpOutput(rawOutput.stdout);
     if (!parsed?.entries || !Array.isArray(parsed.entries)) {
@@ -224,6 +265,11 @@ export async function searchTracks(query, maxResults = 50) {
 
     return tracks;
   } catch (error) {
-    throw new Error(`Search operation failed: ${error.message}`);
+    const wrapped = new Error(`Search operation failed: ${error.message}`);
+    if (error.timedOut || error.code === 'ETIMEDOUT') {
+      wrapped.code = 'ETIMEDOUT';
+      wrapped.timedOut = true;
+    }
+    throw wrapped;
   }
 }
