@@ -1,0 +1,24 @@
+[package]
+name = "mscfetch-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mscfetch"
+path = "src/main.rs"
+
+[dependencies]
+mscfetch-core = { path = "../mscfetch-core" }
+tokio.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+unicode-width.workspace = true
+dirs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

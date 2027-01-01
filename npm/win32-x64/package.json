@@ -1,0 +1,16 @@
+{
+  "name": "@mscfetch/win32-x64",
+  "version": "2.0.0-alpha.1",
+  "description": "Prebuilt Windows x64 binary for mscfetch",
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "files": ["bin/mscfetch.exe"],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/EaRebusa/mscfetch.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

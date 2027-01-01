@@ -1,0 +1,16 @@
+{
+  "name": "@mscfetch/linux-x64",
+  "version": "2.0.0-alpha.1",
+  "description": "Prebuilt Linux x64 binary for mscfetch",
+  "os": ["linux"],
+  "cpu": ["x64"],
+  "files": ["bin/mscfetch"],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/EaRebusa/mscfetch.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
