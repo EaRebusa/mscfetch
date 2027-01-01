@@ -1,5 +1,6 @@
 node_modules/
 /target/
+npm/*/bin/
 .idea/
 .DS_Store
 *.log

@@ -17,7 +17,8 @@
   ],
   "scripts": {
     "start": "node ./bin/index.js",
-    "test": "node --test npm/launcher.test.js"
+    "test": "node --test npm/launcher.test.js",
+    "publish:win": "npm publish ./npm/win32-x64 --access public && npm publish --access public"
   },
   "keywords": [
     "music",
