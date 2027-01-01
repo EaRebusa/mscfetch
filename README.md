@@ -101,7 +101,7 @@ mscfetch --convert "./mp4-folder" -o "./xvid-folder" -Q 480p --json
 │   └── mscfetch-cli/           # Clap CLI, headless --json/--ndjson runner, Ratatui 3-tab TUI
 ├── bin/
 │   └── index.js                # Thin zero-dependency npx launcher
-├── npm/                        # Platform optionalDependencies (@mscfetch/win32-x64, darwin-arm64, darwin-x64, linux-x64)
+├── npm/                        # Platform optionalDependencies (@madbabushka/mscfetch-win32-x64, darwin-arm64, darwin-x64, linux-x64)
 └── .github/workflows/          # Cross-compile, GitHub Releases, and npm publish workflow
 ```
 

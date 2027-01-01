@@ -7,10 +7,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PLATFORM_PACKAGES = {
-  'win32-x64': { pkg: '@mscfetch/win32-x64', bin: 'bin/mscfetch.exe' },
-  'darwin-arm64': { pkg: '@mscfetch/darwin-arm64', bin: 'bin/mscfetch' },
-  'darwin-x64': { pkg: '@mscfetch/darwin-x64', bin: 'bin/mscfetch' },
-  'linux-x64': { pkg: '@mscfetch/linux-x64', bin: 'bin/mscfetch' },
+  'win32-x64': { pkg: '@madbabushka/mscfetch-win32-x64', bin: 'bin/mscfetch.exe' },
+  'darwin-arm64': { pkg: '@madbabushka/mscfetch-darwin-arm64', bin: 'bin/mscfetch' },
+  'darwin-x64': { pkg: '@madbabushka/mscfetch-darwin-x64', bin: 'bin/mscfetch' },
+  'linux-x64': { pkg: '@madbabushka/mscfetch-linux-x64', bin: 'bin/mscfetch' },
 };
 
 export function resolveBinaryPath(

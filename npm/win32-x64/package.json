@@ -1,6 +1,6 @@
 {
-  "name": "@mscfetch/win32-x64",
-  "version": "2.0.0-alpha.1",
+  "name": "@madbabushka/mscfetch-win32-x64",
+  "version": "2.0.0",
   "description": "Prebuilt Windows x64 binary for mscfetch",
   "os": ["win32"],
   "cpu": ["x64"],

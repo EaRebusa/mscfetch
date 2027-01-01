@@ -1,6 +1,6 @@
 {
-  "name": "@mscfetch/linux-x64",
-  "version": "2.0.0-alpha.1",
+  "name": "@madbabushka/mscfetch-linux-x64",
+  "version": "2.0.0",
   "description": "Prebuilt Linux x64 binary for mscfetch",
   "os": ["linux"],
   "cpu": ["x64"],

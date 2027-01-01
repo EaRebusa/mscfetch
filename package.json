@@ -1,6 +1,6 @@
 {
   "name": "mscfetch",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0",
   "description": "Fast Rust + Ratatui terminal music search, batch downloader, and Xvid converter",
   "type": "module",
   "bin": {
@@ -36,9 +36,9 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@mscfetch/win32-x64": "2.0.0-alpha.1",
-    "@mscfetch/darwin-arm64": "2.0.0-alpha.1",
-    "@mscfetch/darwin-x64": "2.0.0-alpha.1",
-    "@mscfetch/linux-x64": "2.0.0-alpha.1"
+    "@madbabushka/mscfetch-win32-x64": "2.0.0",
+    "@madbabushka/mscfetch-darwin-arm64": "2.0.0",
+    "@madbabushka/mscfetch-darwin-x64": "2.0.0",
+    "@madbabushka/mscfetch-linux-x64": "2.0.0"
   }
 }

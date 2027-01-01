@@ -1,6 +1,6 @@
 {
-  "name": "@mscfetch/darwin-arm64",
-  "version": "2.0.0-alpha.1",
+  "name": "@madbabushka/mscfetch-darwin-arm64",
+  "version": "2.0.0",
   "description": "Prebuilt macOS arm64 binary for mscfetch",
   "os": ["darwin"],
   "cpu": ["arm64"],
